@@ -18,7 +18,7 @@ export const getPendingReviewCount = () => pendingCount;
 const urlKey = k => { const p='='.repeat((4-k.length%4)%4), b=(k+p).replace(/-/g,'+').replace(/_/g,'/'), r=atob(b); return Uint8Array.from([...r].map(ch=>ch.charCodeAt(0))); };
 
 export function createRecurrenceView({ context, refresh, notify }) {
-  let data=null, error='', busy=false, selected='', editing=false, draft=null, ownerKey='', epoch=0, early=null;
+  let data=null, error='', busy=false, saving=false, selected='', editing=false, draft=null, ownerKey='', epoch=0, early=null;
   const drafts={}, cardErrors={}, done=new Set(), sessions={};
   const connected = () => Boolean(context().connection.webAppUrl && context().connection.pin && !context().isDemoMode);
   const auth = () => [context().connection.webAppUrl, context().connection.pin];
@@ -89,7 +89,7 @@ export function createRecurrenceView({ context, refresh, notify }) {
     else { msg='Primești seara, după 19:30, o notificare doar când ai scadențe de verificat.'; btn='<button class="btn btn-primary" id="rr-push-on">Activează notificările</button>'; }
     return `<section class="card"><h2 class="card-title">Notificări</h2><p>${esc(msg)}</p>${btn}</section>`;
   }
-  function header() { return `<div class="view-head"><div><h1>Recurențe</h1><p class="card-sub">La scadență apare un card de verificat. Nimic nu intră în evidență până nu apeși Înregistrează.</p></div><div class="btn-row"><button class="btn btn-secondary" id="rr-refresh" ${busy?'disabled':''}>Reîncarcă</button><button class="btn btn-primary" id="rr-new" ${busy||!data?'disabled':''}>Adaugă recurență</button></div></div>`; }
+  function header() { return `<div class="view-head"><div><h1>Recurențe</h1><p class="card-sub">La scadență apare un card de verificat. Nimic nu intră în evidență până nu apeși Înregistrează.</p></div><div class="btn-row"><button class="btn btn-secondary" id="rr-refresh" ${busy?'disabled':''}>Reîncarcă</button><button class="btn btn-primary" id="rr-new" ${busy||!data?'disabled':''}>Adaugă recurență</button></div></div>${saving?'<p class="card-sub" role="status">Se salvează recurența… Modificarea se trimite în fundal.</p>':''}`; }
   function rulesList() {
     const rules=(data.rules||[]).filter(r=>r.mode==='review');
     if(!rules.length) return '<section class="card"><h2 class="card-title">Nicio recurență adăugată</h2><p>Adaugă o recurență ca să primești carduri de verificat la scadență.</p></section>';
@@ -124,7 +124,7 @@ export function createRecurrenceView({ context, refresh, notify }) {
       `<div class="field"><label>Se repetă la</label><input class="input" type="number" min="1" max="120" id="rr-interval" value="${esc(r.interval)}">${sel('unit',[['day','zile'],['week','săptămâni'],['month','luni'],['year','ani']],r.unit)}</div>`+
       `<div class="field"><label>Ultima scadență (opțional)</label><input class="input" type="date" id="rr-end" value="${esc(r.endDate||'')}"></div>`+
       `<div class="field"><label>Notiță (se păstrează exact)</label><textarea class="input" id="rr-note" rows="3">${esc(r.note)}</textarea></div>`+
-      `<div class="btn-row"><button class="btn btn-primary" type="submit" ${busy?'disabled':''}>Salvează</button></div></form></section>`;
+      `<div class="btn-row"><button class="btn btn-primary" type="submit" ${busy||saving?'disabled':''}>${saving?'Se salvează…':'Salvează'}</button></div></form></section>`;
   }
   function render() {
     syncOwner();
@@ -155,6 +155,26 @@ export function createRecurrenceView({ context, refresh, notify }) {
     } catch(e){cardErrors[key]=e.message;}
     finally{busy=false;pendingCount=pendingItems().length;refresh();if(i.state==='early'&&!early)load();}
   }
+  // Card drafts are filled once from the item and would otherwise keep showing the old amount after the rule changes.
+  function clearRuleDrafts(ruleId) {
+    const keys=new Set((data?.review||[]).filter(i=>i.ruleId===ruleId).map(i=>i.key));
+    if(early&&early.ruleId===ruleId&&early.item) keys.add(early.item.key);
+    keys.forEach(k=>{delete drafts[k];delete cardErrors[k];});
+  }
+  // Save feedback rule (same as the entry form): the editor closes at once, the save continues in background,
+  // a visible "Se salvează…" state stays on screen and a confirmation follows. On failure the editor reopens with the draft.
+  async function saveRule(next,expectedRevision) {
+    if(saving)return;
+    saving=true;error='';editing=false;selected=next.id;draft=null;refresh();
+    notify('Se salvează recurența…',2500);
+    try{
+      setData((await request(saveRecurrence,next,expectedRevision)).recurrenceState);
+      clearRuleDrafts(next.id);
+      notify('Recurența a fost salvată.');
+    }catch(e2){
+      if(!e2.stale){error=e2.message;draft=next;editing=true;notify('Recurența nu s-a salvat: '+e2.message,6000);}
+    }finally{saving=false;refresh();}
+  }
   async function subscribe(on) {
     const reg=await navigator.serviceWorker.ready;
     if(!on){const s=await reg.pushManager.getSubscription();if(s){await request(removePushSubscription,s.endpoint);await s.unsubscribe();}setData((await request(readRecurrences)).recurrenceState);return;}
@@ -184,7 +204,7 @@ export function createRecurrenceView({ context, refresh, notify }) {
     q('type').onchange=()=>{draft=collect();refresh();};
     f.onsubmit=e=>{e.preventDefault();const old=rule()||{};
       const next={...old,id:f.dataset.ruleId,name:q('name').value,note:q('note').value,mode:'review',status:old.status||'active',type:q('type').value,amount:Number(String(q('amount').value).replace(',','.')),currency:q('currency').value.toUpperCase(),account:q('account').value,toAccount:q('toaccount')?q('toaccount').value:'',category:q('category')?q('category').value:'',startDate:q('start').value,endDate:q('end').value,interval:Number(q('interval').value)||1,unit:q('unit').value,confirmFixed:false};
-      draft=next;perform(async()=>{setData((await request(saveRecurrence,next,old.revision)).recurrenceState);selected=next.id;editing=false;draft=null;notify('Recurența a fost salvată.');});};
+      draft=next;saveRule(next,old.revision);};
   }
   return {render,bind,load};
 }
