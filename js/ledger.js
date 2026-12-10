@@ -497,10 +497,10 @@ export function baseEquivalentStatus(tx, baseCurrency) {
   const okNums = Number.isFinite(b) && b > 0 && Number.isFinite(a) && a > 0 && Number.isFinite(r) && r > 0;
   const explicit = tx && tx.rate !== undefined && tx.rate !== null && tx.rate !== "" && tx.baseAmount !== undefined && tx.baseAmount !== null && tx.baseAmount !== "";
   const coherent = explicit && /^[A-Z]{3}$/.test(cur) && okNums && !checkBaseAmountConsistency(a, r, b).mismatch;
-  if (/^tb-/.test(src) && coherent) return "source";
-  // Native saved entries carry the user's explicit stored equivalent. Never fill missing values.
-  if (/^op:entry_/.test(src) && coherent) return "manual";
-  return "unverified";
+  if (!coherent) return "unverified";
+  // Any native row with a stored, coherent equivalent counts as approximate, whatever wrote it:
+  // the classic form, the bills agenda or an agent. Only TimelyBills imports keep the "source" label.
+  return /^tb-/.test(src) ? "source" : "manual";
 }
 
 export function computeLedgerSummary(transactions, opts = {}) {
