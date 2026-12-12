@@ -1,4 +1,5 @@
 import { store } from './store.js';
+import { matchOccurrences, knownAmount } from './recurrence-match.js';
 
 // "De plătit manual": read-only agenda built from the private Facturi tab (store.state.bills).
 // It is a reminder view only. It never posts to the ledger, never marks anything paid and has no payment state.
@@ -44,92 +45,176 @@ export function ruleMethodLabel(ruleId, ruleType) {
 }
 var KIND = { auto: ['AUTO', 'banca debitează automat, doar verifici'], manual: ['MANUAL', 'tu plătești'], unknown: ['METODĂ NECONFIRMATĂ', 'nu se știe încă cum se plătește'] };
 
-export function billOccurrenceState(b, state) {
-  const due = meta(b).m.reminderDue || b.due;
-  const source = 'bill-review-v1:' + b.id + '@' + due;
-  const id = 'billreview_' + b.id + '_' + due;
-  const record = (state.expenses || []).find(x => x.id === id || x.source === source);
-  if ((state.pendingQueue || []).some(x => { const op = x.op || x; const tx = op.expense || op.transfer || {}; return tx.id === id || tx.source === source; }) || record?.pendingSync) return 'pending';
-  if (record) return 'recorded';
-  return 'open';
+// Contul scadenței: id-ul salvat în entryDefaults sau numele contului din Sheet, transformat în id.
+function accountIdOf(b, m) {
+  const def = m.entryDefaults || {};
+  if (def.account) return def.account;
+  const raw = String(b.account || '').trim().toLowerCase();
+  if (!raw) return '';
+  const acc = (store.state.accounts || []).find(a => String(a.name || '').trim().toLowerCase() === raw || String(a.id || '').toLowerCase() === raw);
+  return acc ? acc.id : '';
 }
 
-function row(b, t) {
+// O scadență a unei facturi, așa cum o compară potrivirea cu registrul.
+export function billOccurrence(b) {
+  const m = meta(b).m;
+  const date = m.reminderDue || b.due;
+  const def = m.entryDefaults || {};
+  const amount = def.amount !== undefined && def.amount !== null && def.amount !== '' ? def.amount : b.amount;
+  return {
+    key: 'bill-review-v1:' + b.id + '@' + date,
+    id: 'billreview_' + b.id + '_' + date,
+    source: 'bill-review-v1:' + b.id + '@' + date,
+    billId: b.id,
+    name: b.name,
+    date,
+    amount,
+    currency: def.currency || b.currency || '',
+    account: accountIdOf(b, m),
+    toAccount: def.toAccount || '',
+    type: def.type || 'cheltuiala',
+    bill: b
+  };
+}
+
+const billList = state => (state.bills || []).filter(b => b && b.due && b.status !== 'oprita' && meta(b).m.agenda !== false);
+
+// Toate facturile deodată: un singur rând din registru nu poate închide două carduri.
+export function billStates(state) {
+  const occ = billList(state).map(billOccurrence);
+  const matched = matchOccurrences(occ, state);
+  const out = new Map();
+  occ.forEach(o => {
+    let st = matched.get(o.key) || { status: 'open' };
+    // Starea ținută în metadatele facturii (agenda-v1.occurrences), comună pentru ambele telefoane.
+    const mark = (meta(o.bill).m.occurrences || {})[o.date];
+    if (mark && mark.state) {
+      if (mark.state === 'recorded') st = { status: 'recorded', how: 'confirmed', row: (state.expenses || []).find(r => r.id === mark.ref) || st.row || null, at: mark.at };
+      else if (mark.state === 'verified' || mark.state === 'skipped') st = { status: mark.state, at: mark.at };
+    }
+    const pending = (state.pendingQueue || []).some(x => { const op = x.op || x; const tx = op.expense || op.transfer || {}; return tx.id === o.id || tx.source === o.source; });
+    if (pending && st.status !== 'verified' && st.status !== 'skipped') out.set(o.billId, { status: 'pending', occurrence: o });
+    else out.set(o.billId, { ...st, occurrence: o });
+  });
+  return out;
+}
+
+const OPEN_STATUSES = new Set(['open', 'mismatch', 'ambiguous']);
+
+// Compatibil cu apelurile existente: întoarce doar starea, calculată pe toate facturile.
+export function billOccurrenceState(b, state) {
+  const st = billStates(state || store.state).get(b.id);
+  return st ? st.status : 'open';
+}
+
+const accName = id => (store.state.accounts || []).find(a => a.id === id)?.name || id || '';
+
+// Trimiterea la rândul găsit, pe înțelesul omului: data, suma, conturile, descrierea.
+function rowRef(row) {
+  if (!row) return '';
+  const parts = [fmtDate(row.date), money(row.amount, row.currency), [accName(row.account), row.toAccount ? accName(row.toAccount) : ''].filter(Boolean).join(' → ')];
+  if (row.description) parts.push(String(row.description).slice(0, 90));
+  return parts.filter(Boolean).map(esc).join(' · ');
+}
+
+function row(b, t, states) {
   const mm = meta(b), noteText = mm.note;
   const links = [...new Set([...(Array.isArray(mm.m.taskUrls) ? mm.m.taskUrls.filter(u => /^https:\/\/tasks\.google\.com\//.test(String(u))) : []), ...(noteText.match(TASKS_RE) || [])])];
   const text = noteText.replace(TASKS_RE, '').replace(/[ \t]*[|·-]?[ \t]*$/gm, '').replace(/\n{2,}/g, '\n').trim();
-  const occurrenceState = billOccurrenceState(b, store.state);
-  const r = occurrenceState === 'recorded' ? {text:'Înregistrată',cls:''} : occurrenceState === 'pending' ? {text:'În curs de sincronizare',cls:''} : rel(b.due, t);
-  const unknown = mm.m.amountKind === 'unknown' || !(Number(b.amount) > 1);
-  const amount = unknown ? '<span class="mb-amt mb-unk">sumă de confirmat</span>' : `<span class="mb-amt">${esc(money(b.amount, b.currency))} <i>reper</i></span>`;
+  const st = (states && states.get(b.id)) || billStates(store.state).get(b.id) || { status: 'open' };
+  const state = st.status || 'open';
+  const occ = st.occurrence || billOccurrence(b);
+  const r = state === 'recorded' ? { text: 'Înregistrată', cls: 'ok' }
+    : state === 'verified' ? { text: 'Verificată', cls: 'ok' }
+    : state === 'skipped' ? { text: 'Sărită', cls: '' }
+    : state === 'pending' ? { text: 'În curs de sincronizare', cls: '' }
+    : rel(occ.date, t);
+  const unknown = mm.m.amountKind === 'unknown' || !(Number(occ.amount) > 1);
+  const amount = unknown ? '<span class="mb-amt mb-unk">sumă de confirmat</span>' : `<span class="mb-amt">${esc(money(occ.amount, occ.currency))} <i>reper</i></span>`;
   const ver = /^\d{4}-\d{2}-\d{2}$/.test(String(mm.m.verifiedAt || '')) ? 'verificat ' + new Intl.DateTimeFormat('ro-RO', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(mm.m.verifiedAt + 'T12:00:00Z')) : '';
   const metaTxt = [FREQ[b.frequency] || b.frequency, b.merchant, b.account, ver].filter(Boolean).map(esc).join(' · ');
   const k = kind(b);
+  const closed = state === 'recorded' || state === 'verified' || state === 'skipped';
+  const mismatch = state === 'mismatch' && st.candidate ? st.candidate : null;
+  const ambiguous = state === 'ambiguous' && Array.isArray(st.candidates) ? st.candidates : [];
+  const found = state === 'recorded' && st.row
+    ? `<div class="mb-ref"><b>${st.how === 'confirmed' ? 'Confirmat de tine' : 'Găsit în registru'}:</b> ${rowRef(st.row)}</div>`
+    : '';
+  const hint = mismatch
+    ? `<div class="mb-hint"><b>Am găsit ${esc(money(mismatch.row.amount, mismatch.row.currency))} pe ${esc(fmtDate(mismatch.row.date))}</b>${mismatch.row.description ? ' · ' + esc(String(mismatch.row.description).slice(0, 80)) : ''}, diferență ${esc(money(Math.abs(mismatch.diff), mismatch.row.currency))} față de reper. Cardul rămâne de confirmat.<div class="btn-row"><button type="button" class="mb-link" data-mb-match="${esc(b.id)}" data-mb-ref="${esc(mismatch.row.id)}">E aceeași plată</button></div></div>`
+    : '';
+  const choices = ambiguous.length
+    ? `<div class="mb-hint"><b>${ambiguous.length} plăți cu suma potrivită în interval.</b> Alege-o pe cea adevărată.${ambiguous.slice(0, 4).map(c => `<div class="btn-row"><button type="button" class="mb-link" data-mb-match="${esc(b.id)}" data-mb-ref="${esc(c.row.id)}">${esc(fmtDate(c.row.date))} · ${esc(money(c.row.amount, c.row.currency))}${c.row.toAccount ? ' → ' + esc(accName(c.row.toAccount)) : ''}</button></div>`).join('')}</div>`
+    : '';
+  const actions = closed || state === 'pending'
+    ? `<span class="mb-link" role="status">${state === 'recorded' ? 'Înregistrată în Cheltuieli' : state === 'verified' ? 'Verificată, fără sumă' : state === 'skipped' ? 'Sărită luna asta' : 'În așteptare pe dispozitiv. Nu introduce din nou.'}</span>`
+    : `<button type="button" class="mb-link" data-mb-open="${esc(b.id)}">Înregistrează</button>${unknown ? `<button type="button" class="mb-link" data-mb-verify="${esc(b.id)}">Verificat</button>` : ''}<button type="button" class="mb-link" data-mb-skip="${esc(b.id)}">Omite scadența</button>`;
   return `<li class="mb-row" data-mb-entry="${esc(b.id)}">
-    <div class="mb-top"><button type="button" class="mb-name" ${occurrenceState==='open'?`data-mb-open="${esc(b.id)}"`:''} style="border:0;background:none;color:inherit;font:inherit;font-weight:700;text-align:left;padding:0;cursor:pointer">${esc(b.name)} <small aria-hidden="true">✎</small></button>${amount}</div>
+    <div class="mb-top"><button type="button" class="mb-name" ${!closed && state !== 'pending' ? `data-mb-open="${esc(b.id)}"` : ''} style="border:0;background:none;color:inherit;font:inherit;font-weight:700;text-align:left;padding:0;cursor:pointer">${esc(b.name)} <small aria-hidden="true">✎</small></button>${amount}</div>
     <div class="mb-mid"><span class="mb-kind mb-${k}" title="${esc(KIND[k][1])}">${KIND[k][0]}</span><span class="mb-due ${r.cls}">${esc(r.text)}</span><span class="mb-meta">${metaTxt}</span></div>
     ${text ? `<div class="mb-note">${esc(text)}</div>` : ''}
-    ${occurrenceState==='open'?`<button type="button" class="mb-link" data-mb-open="${esc(b.id)}">Înregistrează</button>`:`<span class="mb-link" role="status">${occurrenceState==='recorded'?'Înregistrată în Cheltuieli':'În așteptare pe dispozitiv. Nu introduce din nou.'}</span>`}
+    ${found}${hint}${choices}
+    ${actions}
     <button type="button" class="mb-link" data-mb-edit="${esc(b.id)}">Editează recurența</button>
     ${links.map((l, i) => `<a class="mb-link" href="${esc(l)}" target="_blank" rel="noopener">Task${links.length > 1 ? ' ' + (i + 1) : ''} ↗</a>`).join('')}
   </li>`;
 }
 
-function grouped(list, t) {
+function grouped(list, t, states) {
   const days = [];
   list.forEach(b => { let g = days[days.length - 1]; if (!g || g.due !== b.due) days.push(g = { due: b.due, items: [] }); g.items.push(b); });
-  return days.map(g => `<div class="mb-day"><h3 class="mb-dayh">${esc(fmtDate(g.due))} <span class="mb-count">${g.items.length}</span></h3><ul class="mb-list">${g.items.map(b => row(b, t)).join('')}</ul></div>`).join('');
+  return days.map(g => `<div class="mb-day"><h3 class="mb-dayh">${esc(fmtDate(g.due))} <span class="mb-count">${g.items.length}</span></h3><ul class="mb-list">${g.items.map(b => row(b, t, states)).join('')}</ul></div>`).join('');
 }
 
+// Dashboard shortcut only: how many bills still need attention. The agenda itself is rendered by
+// renderDatedAgenda, which also carries the history of closed occurrences.
 function build() {
   const t = today();
-  const all = (store.state.bills || []).filter(b => b && b.due && b.status !== 'oprita' && meta(b).m.agenda !== false).sort((x, y) => (x.due < y.due ? -1 : x.due > y.due ? 1 : 0));
-  const unresolved = all.filter(b => billOccurrenceState(b, store.state) === 'open');
-  const recorded = all.filter(b => billOccurrenceState(b, store.state) === 'recorded');
-  const pending = all.filter(b => billOccurrenceState(b, store.state) === 'pending');
-  const near = unresolved.filter(b => dayNum(b.due) - dayNum(t) <= 31);
-  const later = unresolved.filter(b => dayNum(b.due) - dayNum(t) > 31);
+  const states = billStates(store.state);
+  const all = billList(store.state).slice().sort((x, y) => (x.due < y.due ? -1 : x.due > y.due ? 1 : 0));
+  const status = b => (states.get(b.id) || {}).status || 'open';
+  const dateOf = b => (states.get(b.id) || {}).occurrence?.date || b.due;
+  const open = all.filter(b => OPEN_STATUSES.has(status(b)));
   const payer = b => kind(b) !== 'auto';
-  const soon = near.filter(b => payer(b) && dayNum(b.due) >= dayNum(t) && dayNum(b.due) - dayNum(t) <= 7);
-  const pastN = near.filter(b => payer(b) && b.due < t).length;
-  const head = `<div class="card-header"><div><h2 class="card-title">🧾 Facturi pe date</h2>
-    <div class="card-sub"><b>MANUAL</b> = tu plătești. <b>AUTO</b> = banca debitează, doar verifici. Doar reminder: fără plată, fără înregistrare, fără „plătit”. Apeși factura, ajustezi datele și confirmi Înregistrează. Taskul se bifează separat.</div></div></div>`;
-  let html = `<section class="card mb-card" data-mb="1">${head}`;
-  if (!all.length) html += '<div class="card-sub">Nu există încă facturi în fila „Facturi”.</div>';
-  else {
-    const pastL = near.filter(b => b.due < t), upL = near.filter(b => b.due >= t);
-    if (pastL.length) html += `<div class="mb-pastbox"><h3 class="mb-dayh">Dată trecută, de actualizat <span class="mb-count">${pastL.length}</span></h3><div class="card-sub">Data din Sheet a trecut. Nu înseamnă plătit sau neplătit: verifică în Tasks.</div>${grouped(pastL, t)}</div>`;
-    html += upL.length ? grouped(upL, t) : '<div class="card-sub">Nimic în următoarele 30 de zile.</div>';
-    if (later.length) html += `<details class="mb-more"><summary>Mai târziu (${later.length})</summary>${grouped(later, t)}</details>`;
-    const sheet = store.state.connection && store.state.connection.sheetUrl;
-    html += `<div class="mb-foot">Datele vin din fila privată „Facturi” din Sheet${sheet ? ` · <a href="${esc(sheet)}" target="_blank" rel="noopener">Deschide Sheet-ul</a>` : ''}. Taskurile păstrează reminderele. Cardul deschide înregistrarea cheltuielii, fără plată automată.</div>`;
-  }
-  if (pending.length) html += `<div class="mb-pastbox"><h3>În curs de sincronizare (${pending.length})</h3>${grouped(pending,t)}</div>`;
-  if (recorded.length) html += `<details class="mb-more"><summary>Înregistrate în Cheltuieli (${recorded.length})</summary><p>Scadențele de mai jos sunt înregistrate. Recurența și reminderele viitoare se păstrează.</p>${grouped(recorded,t)}</details>`;
-  html += '</section>';
-  return { html, sig: JSON.stringify([t, all.map(b => [b.id, b.name, b.amount, b.currency, b.due, b.note, b.category, b.status, b.frequency, billOccurrenceState(b, store.state)])]), dueSoon: soon.length, late: pastN };
+  const near = open.filter(b => dayNum(dateOf(b)) - dayNum(t) <= 31);
+  const dueSoon = near.filter(b => payer(b) && dayNum(dateOf(b)) >= dayNum(t) && dayNum(dateOf(b)) - dayNum(t) <= 7);
+  const late = near.filter(b => payer(b) && dateOf(b) < t);
+  return { html: '', sig: JSON.stringify([t, all.map(b => [b.id, b.due, status(b)])]), dueSoon: dueSoon.length, late: late.length };
 }
 
 // One date-first agenda for both private-sheet reminders and review occurrences.
 // Presentation only: existing entry handlers and save paths remain unchanged.
-export function renderDatedAgenda(reviews = []) {
+export function renderDatedAgenda(reviews = [], { rules = [] } = {}) {
   const t = today();
-  const bills = (store.state.bills || []).filter(b => b && b.due && b.status !== 'oprita' && meta(b).m.agenda !== false);
-  const open = bills.filter(b => billOccurrenceState(b, store.state) === 'open');
-  const pending = bills.filter(b => billOccurrenceState(b, store.state) === 'pending');
-  const recorded = bills.filter(b => billOccurrenceState(b, store.state) === 'recorded');
-  const items = [...open.map(b => ({ date: b.due, name: b.name || '', html: `<ul class="mb-list">${row(b,t)}</ul>` })), ...reviews]
+  const states = billStates(store.state);
+  const bills = billList(store.state);
+  const status = b => (states.get(b.id) || {}).status || 'open';
+  const occDate = b => (states.get(b.id) || {}).occurrence?.date || b.due;
+  const open = bills.filter(b => OPEN_STATUSES.has(status(b)));
+  const pending = bills.filter(b => status(b) === 'pending');
+  const items = [...open.map(b => ({ date: occDate(b), name: b.name || '', html: `<ul class="mb-list">${row(b,t,states)}</ul>` })), ...reviews]
     .sort((a,b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name,'ro'));
   const groups = [];
   items.forEach(item => { let g=groups[groups.length-1]; if(!g || g.date!==item.date)groups.push(g={date:item.date,items:[]}); g.items.push(item); });
   const renderGroups = gs => gs.map(g => `<section class="mb-day" data-agenda-date="${esc(g.date)}"><h3 class="mb-dayh">${g.date===t?'Azi · ':''}${esc(fmtDate(g.date))} <span class="mb-count">${g.items.length}</span></h3>${g.items.map(i=>i.html).join('')}</section>`).join('');
   const near = groups.filter(g => dayNum(g.date)-dayNum(t)<=31), later=groups.filter(g => dayNum(g.date)-dayNum(t)>31);
-  let html = `<section class="card mb-card" data-dated-agenda="1"><div class="card-header"><div><h2 class="card-title">Facturi pe date</h2><div class="card-sub">Facturi și recurențe împreună, după data scadenței. MANUAL = tu plătești. AUTO = banca debitează, tu verifici suma și conturile înainte de Înregistrează. Nimic nu se plătește sau înregistrează automat.</div></div></div>`;
+  let html = `<section class="card mb-card" data-dated-agenda="1"><div class="card-header"><div><h2 class="card-title">Facturi pe date</h2><div class="card-sub">Facturi și recurențe împreună, după data scadenței. MANUAL = tu plătești. AUTO = banca debitează, tu verifici suma și conturile înainte de Înregistrează. Nimic nu se plătește sau înregistrează automat. Un card se închide singur când plata e deja în registru.</div></div></div>`;
   html += near.length ? renderGroups(near) : '<p class="card-sub">Nicio scadență de verificat în următoarele 31 de zile.</p>';
   if(later.length)html += `<details class="mb-more"><summary>Mai târziu (${later.reduce((n,g)=>n+g.items.length,0)})</summary>${renderGroups(later)}</details>`;
-  if(pending.length)html += `<div class="mb-pastbox"><h3>În curs de sincronizare (${pending.length})</h3>${grouped(pending.slice().sort((a,b)=>a.due.localeCompare(b.due)),t)}</div>`;
-  if(recorded.length)html += `<details class="mb-more"><summary>Înregistrate în Cheltuieli (${recorded.length})</summary><p>Scadențele de mai jos sunt înregistrate. Recurența și reminderele viitoare se păstrează.</p>${grouped(recorded.slice().sort((a,b)=>a.due.localeCompare(b.due)),t)}</details>`;
+  if(pending.length)html += `<div class="mb-pastbox"><h3>În curs de sincronizare (${pending.length})</h3>${grouped(pending.slice().sort((a,b)=>occDate(a).localeCompare(occDate(b))),t,states)}</div>`;
+  html += renderClosedRecent(states);
   return html + '<p class="card-sub">Data trecută nu înseamnă plătit sau neplătit. Taskurile se verifică și se bifează separat.</p></section>';
+}
+
+// Scadențele închise pentru că plata există deja în registru: se vede că s-au închis și pe ce rând.
+export function renderClosedRecent(states) {
+  const t = today();
+  const rows = billList(store.state)
+    .map(b => ({ b, st: states.get(b.id) }))
+    .filter(x => x.st && (x.st.status === 'recorded' || x.st.status === 'verified' || x.st.status === 'skipped') && x.st.occurrence && dayNum(t) - dayNum(x.st.occurrence.date) <= 31)
+    .sort((a, c) => c.st.occurrence.date.localeCompare(a.st.occurrence.date));
+  if (!rows.length) return '';
+  return `<details class="mb-more" data-mb-closed="1"><summary>Închise recent (${rows.length})</summary><p class="card-sub">Înregistrat = are rând în registru. Verificat = ai citit extrasul, card fără sumă. Sărit = nu se plătește luna asta. Toate lasă recurența activă, cu aceeași scadență, și nimic nu s-a scris în registru.</p><ul class="mb-hist">${rows.map(({ b, st }) => `<li class="mb-hist-row"><span class="mb-state mb-state-${esc(st.status)}">${st.status === 'recorded' ? 'Înregistrat' : st.status === 'verified' ? 'Verificat' : 'Sărit'}</span><span class="mb-hist-date">${esc(fmtDate(st.occurrence.date))}</span><b>${esc(b.name)}</b><span class="mb-hist-detail">${st.row ? rowRef(st.row) : ''}</span></li>`).join('')}</ul></details>`;
 }
 
 export function installManualBills() {
@@ -213,4 +298,31 @@ const done=msg=>{const t=document.createElement('div');t.setAttribute('role','st
   };
 }
 
+// Starea unei scadențe se ține în metadatele facturii, în Sheet, ca să se vadă la fel pe ambele telefoane.
+// Nu scrie în registru și nu atinge suma, scadența sau contul facturii.
+async function markBill(id, state, ref) {
+  const b = (store.state.bills || []).find(x => x.id === id);
+  if (!b) return;
+  const c = store.state.connection || {};
+  try {
+    const { saveBillOccurrenceState } = await import('./sheets-api.js');
+    const res = await saveBillOccurrenceState(c.webAppUrl, c.pin, b.id, billOccurrence(b).date, state, ref || '', b.note || '');
+    if (Array.isArray(res.bills)) { store.state.bills = res.bills; store.emit(); }
+  } catch (e) {
+    alert('Nu s-a putut salva starea scadenței: ' + e.message);
+  }
+}
+document.addEventListener('click', async e => {
+  const verify = e.target.closest('[data-mb-verify]');
+  if (verify) { e.preventDefault(); e.stopPropagation(); await markBill(verify.dataset.mbVerify, 'verified'); return; }
+  const skip = e.target.closest('[data-mb-skip]');
+  if (skip) {
+    e.preventDefault(); e.stopPropagation();
+    const b = (store.state.bills || []).find(x => x.id === skip.dataset.mbSkip);
+    if (b && confirm(`Omiți scadența din ${fmtDate(billOccurrence(b).date)} pentru ${b.name}? Nu se înregistrează nimic; recurența rămâne activă.`)) await markBill(b.id, 'skipped');
+    return;
+  }
+  const match = e.target.closest('[data-mb-match]');
+  if (match) { e.preventDefault(); e.stopPropagation(); await markBill(match.dataset.mbMatch, 'recorded', match.dataset.mbRef); return; }
+});
 document.addEventListener('click',e=>{const edit=e.target.closest('[data-mb-edit]');if(edit){openBillEntry(edit.dataset.mbEdit,true);return;}const btn=e.target.closest('[data-mb-open]');const row=e.target.closest('[data-mb-entry]');if(!btn&&(!row||e.target.closest('a,button,input,select,textarea')))return;openBillEntry(btn?btn.dataset.mbOpen:row.dataset.mbEntry);});
