@@ -66,7 +66,7 @@ export const DEFAULT_ACCOUNTS = [
   },
   {
     id: "acc_banca_eur", name: "Cont Economii EUR", type: "economii", currency: "EUR",
-    initialBalance: 2400, initialDate: "", archived: false, owner: "comun", order: 2
+    initialBalance: 2400, initialDate: "", archived: false, owner: "comun", order: 2, includeInAvailable: false
   },
   {
     id: "acc_sotie_ron", name: "Cont Partener RON", type: "cont bancar", currency: "RON",
@@ -78,11 +78,11 @@ export const DEFAULT_ACCOUNTS = [
   },
   {
     id: "acc_invest_eur", name: "Cont Investiții EUR", type: "investitii", currency: "EUR",
-    initialBalance: 1500, initialDate: "", archived: false, owner: "comun", order: 5
+    initialBalance: 1500, initialDate: "", archived: false, owner: "comun", order: 5, includeInAvailable: false
   },
   {
     id: "acc_credit_casa", name: "Credit Ipotecar", type: "credit", currency: "EUR",
-    initialBalance: -45000, initialDate: "", archived: false, owner: "comun", order: 6
+    initialBalance: -45000, initialDate: "", archived: false, owner: "comun", order: 6, includeInAvailable: false
   }
 ];
 
