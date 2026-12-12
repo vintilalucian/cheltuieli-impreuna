@@ -2,6 +2,7 @@ import { readRecurrences, saveRecurrence, skipRecurrenceOccurrence, savePushSubs
 import { createTransactionSaveSession } from './transaction-save.js';
 import { store } from './store.js';
 import { ruleMethodLabel, renderDatedAgenda } from './manual-bills.js';
+import { matchOccurrences, isClosed, knownAmount } from './recurrence-match.js';
 
 // Review-before-post. A due occurrence is only a card. Nothing reaches the ledger until the user taps "Înregistrează",
 // and then it goes through the same save pipeline as a manual entry, with a stable ID and source for the occurrence.
@@ -33,8 +34,15 @@ export function createRecurrenceView({ context, refresh, notify }) {
   function fail(e) { error=e.message; notify('Recurențe: '+error,5500); }
   async function perform(fn) { syncOwner(); if(busy)return; const token=epoch; busy=true;error='';refresh();try{await fn();}catch(e){if(!e.stale&&token===epoch)fail(e);}finally{if(token===epoch){busy=false;refresh();}} }
   async function load() { syncOwner(); if(!connected())return; return perform(async()=>{setData((await request(readRecurrences)).recurrenceState);}); }
+  // Potrivirea se face pe registrul deja încărcat: rândul scris chiar de scadență, apoi sumă + cont + dată.
+  // Nu scrie nimic; doar spune care carduri sunt deja închise de o tranzacție existentă.
+  function reviewMatch() { return matchOccurrences(data?.review || [], context()); }
   const known = id => (context().expenses||[]).some(x=>x.id===id) || (context().pendingQueue||[]).some(o=>(o.op||o).expense?.id===id || (o.op||o).transfer?.id===id);
-  function pendingItems() { return (data?.review||[]).filter(i=>!done.has(i.key) && !known(i.id)); }
+  const OPEN = new Set(['open','mismatch','ambiguous']);
+  function pendingItems() {
+    const st = reviewMatch();
+    return (data?.review||[]).filter(i => !done.has(i.key) && !known(i.id) && OPEN.has((st.get(i.key)||{status:'open'}).status));
+  }
 
   // Early entry ("Introdu acum"): registers a FUTURE occurrence now. It uses the same stable id/source as the due card,
   // so once it exists in the ledger the occurrence is settled and no card appears at the due date.
@@ -61,7 +69,14 @@ export function createRecurrenceView({ context, refresh, notify }) {
     const sel=`<div class="field"><label>Ce scadență înregistrezi acum</label><select class="input" id="rr-early-occ">${o.map(d=>`<option value="${esc(d)}" ${d===early.occ?'selected':''}>${esc(fmtDate(d))}</option>`).join('')}</select></div>`;
     return `<section class="card"><div class="rr-rule-head"><h2 class="card-title">Introdu acum: ${esc(r.name)}</h2></div><p class="card-sub">Verifici suma, conturile și data, apoi apeși Înregistrează. Scadența aleasă mai jos se consideră rezolvată: la scadență nu mai apare niciun card și nu se înregistrează a doua oară.</p>${sel}</section>`+reviewCard(early.item);
   }
-  function reviewCard(i) {
+  function closedCard(i, st) {
+    const row = st.row;
+    const ref = row ? `${esc(fmtDate(row.date))} · ${esc(money(row.amount,row.currency))}${row.toAccount?' → '+esc(accountName(row.toAccount)):''}${row.description?' · '+esc(String(row.description).slice(0,80)):''}` : '';
+    return `<article class="card rr-review-card rr-closed" data-card="${esc(i.key)}"><div class="rr-rule-head"><strong class="rr-title">${esc(i.name)}</strong><span class="mb-state mb-state-recorded">Înregistrat</span></div><div class="card-sub">${ruleMethodLabel(i.ruleId,i.type)} · ${esc(typeLabel[i.type]||i.type)} · ${esc(fmtDate(i.date))} · ${st.how==='exact'?'înregistrat din aplicație':'plata există deja în registru'}</div>${ref?`<div class="mb-ref">${ref}</div>`:''}</article>`;
+  }
+  function reviewCard(i, st) {
+    const st0 = st || reviewMatch().get(i.key) || { status: 'open' };
+    if (st0.status === 'recorded') return closedCard(i, st0);
     const d=drafts[i.key]||(drafts[i.key]={amount:i.amount,account:accObj(i.account)?accObj(i.account).id:'',toAccount:accObj(i.toAccount)?i.toAccount:'',toAmount:i.toAmount===''||i.toAmount==null?'':i.toAmount,date:i.entryDate||i.date});
     const isE=i.state==='early', late=daysLate(data.today,i.date), cls=isE?'rr-early':i.state==='today'?'rr-due-today':'rr-due-overdue';
     const label=isE?'Mai devreme':i.state==='today'?'Azi':`Întârziat ${late} ${late===1?'zi':'zile'}`;
@@ -69,7 +84,7 @@ export function createRecurrenceView({ context, refresh, notify }) {
     const cur=accObj(d.account)?.currency||i.currency, k=esc(i.key), isT=i.type==='transfer'||i.type==='investitie', dcur=accObj(d.toAccount)?.currency||'';
     return `<article class="card rr-review-card ${cls}" data-card="${k}"><div class="rr-rule-head"><strong class="rr-title">${esc(i.name)}</strong><strong>${esc(money(i.amount,i.currency))} <small class="card-sub">sugerat</small></strong></div><div class="card-sub">${ruleMethodLabel(i.ruleId,i.type)} · ${esc(typeLabel[i.type]||i.type)} · ${esc(label)} · ${esc(accountName(i.account))}${i.toAccount?' → '+esc(accountName(i.toAccount)):''}</div>`+
       (!isE?`<button type="button" class="mb-link" data-rr-edit="${esc(i.ruleId)}">Editează recurența</button>`:'')+
-      `<details class="mb-more" ${isE||cardErrors[i.key]?'open':''}><summary>Înregistrează</summary>`+
+      `${st0.status==='mismatch'&&st0.candidate?`<p class="mb-hint">Am găsit ${esc(money(st0.candidate.row.amount,st0.candidate.row.currency))} pe ${esc(fmtDate(st0.candidate.row.date))}, diferență ${esc(money(Math.abs(st0.candidate.diff),st0.candidate.row.currency))} față de suma sugerată. Cardul rămâne de confirmat.</p>`:''}${st0.status==='ambiguous'&&Array.isArray(st0.candidates)?`<p class="mb-hint">${st0.candidates.length} plăți cu suma potrivită în interval. Nu se închide singur; verifică în extras.</p>`:''}`+`<details class="mb-more" ${isE||cardErrors[i.key]?'open':''}><summary>Înregistrează</summary>`+
       (i.note?`<details class="mb-more"><summary>Detalii și surse</summary><p class="rr-note" style="white-space:pre-wrap">${esc(i.note)}</p></details>`:'')+
       `<div class="form-grid rr-editor-grid"><div class="field"><label>Sumă (<span data-cur="${k}">${esc(cur)}</span>)</label><input class="input" inputmode="decimal" data-f="amount" data-k="${k}" value="${esc(d.amount)}"></div>`+
       `<div class="field"><label>${isT?'Din contul':'Cont'}</label><select class="input" data-f="account" data-k="${k}">${opts(d.account)}</select></div>`+
@@ -135,8 +150,13 @@ export function createRecurrenceView({ context, refresh, notify }) {
     if(editing) return header()+errorHtml+form(draft||rule());
     if(selected&&rule()) return header()+errorHtml+detail(rule());
     const items=pendingItems().slice().sort((a,b)=>a.date.localeCompare(b.date)||a.name.localeCompare(b.name,'ro'));
-    const agenda = renderDatedAgenda(items.map(i => ({date:i.date,name:i.name||'',html:reviewCard(i)})));
-    return header()+errorHtml+agenda+pushSection()+rulesList();
+    pendingCount=items.length;
+    const st = reviewMatch();
+    const agenda = renderDatedAgenda(items.map(i => ({date:i.date,name:i.name||'',html:reviewCard(i, st.get(i.key))})), { rules: data.rules || [] });
+    // Recurențele închise de o plată existentă rămân vizibile, cu trimitere la rând: nu dispar în tăcere.
+    const closedReview=(data.review||[]).filter(i=>!done.has(i.key)&&(st.get(i.key)||{}).status==='recorded');
+    const closedHtml=closedReview.length?`<details class="mb-more" data-rr-closed="1"><summary>Recurențe închise pentru că plata e deja în registru (${closedReview.length})</summary><p class="card-sub">Cardul nu mai cere nimic; recurența rămâne activă, cu aceeași scadență.</p><div class="rr-list">${closedReview.map(i=>closedCard(i,st.get(i.key))).join('')}</div></details>`:'';
+    return header()+errorHtml+agenda+closedHtml+pushSection()+rulesList();
   }
 
   async function post(key) {
