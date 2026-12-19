@@ -1,9 +1,9 @@
-const BUILD_ID = "2026-12-15.68"; // bump on every release (release script/test replaces this)
+const BUILD_ID = "2026-12-19.69"; // bump on every release (release script/test replaces this)
 const CACHE_NAME = "buget-familie-" + BUILD_ID;
 const ASSETS = [
   "./", "./index.html", "./manifest.json", "./icons/icon.svg", "./css/styles.css",
   "./js/conflict-ack-core.js", "./js/conflict-ack-ui.js", "./js/defaults.js", "./js/ledger.js", "./js/importer.js", "./js/store.js", "./js/sheets-api.js",
-  "./js/transaction-save.js", "./js/inline-category.js", "./js/recurrences-ui.js", "./js/review-banner.js", "./js/manual-bills.js", "./js/recurrence-match.js", "./js/update-fix.js", "./js/insights.js", "./js/charts.js", "./js/report-ui.js", "./js/excel.js", "./js/app.js", "./js/person-tags.js"
+  "./js/transaction-save.js", "./js/inline-category.js", "./js/recurrences-ui.js", "./js/review-banner.js", "./js/manual-bills.js", "./js/recurrence-match.js", "./js/update-fix.js", "./js/insights.js", "./js/charts.js", "./js/report-ui.js", "./js/excel.js", "./js/app.js", "./js/person-tags.js", "./js/fix-20261219.js"
 ];
 
 // Install: fill the NEW cache straight from the network (cache:"reload" bypasses the browser HTTP cache),
