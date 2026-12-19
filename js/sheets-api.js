@@ -206,6 +206,7 @@ export async function saveRecurrence(webAppUrl, pin, rule, expectedRevision) { r
 export async function setRecurrenceEngine(webAppUrl, pin, enabled) { return postToScript(webAppUrl, {action:'setRecurrenceEngine',pin,enabled}); }
 
 export async function skipRecurrenceOccurrence(webAppUrl, pin, ruleId, date) { return postToScript(webAppUrl, {action:'skipRecurrenceOccurrence',pin,ruleId,date}); }
+export async function deleteRecurrence(webAppUrl, pin, ruleId, expectedRevision) { return postToScript(webAppUrl, {action:'deleteRecurrence',pin,ruleId,expectedRevision}); }
 export async function savePushSubscription(webAppUrl, pin, endpoint) { return postToScript(webAppUrl, {action:'savePushSubscription',pin,endpoint}); }
 export async function removePushSubscription(webAppUrl, pin, endpoint) { return postToScript(webAppUrl, {action:'removePushSubscription',pin,endpoint}); }
 
