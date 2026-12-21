@@ -216,7 +216,7 @@ export function renderMerchantChart(merchants, noMerchant, total, baseCur, limit
     return `<div class="chart-empty">Nu există cheltuieli cu comerciant în perioada aleasă.</div>`;
   }
   const max = Math.max(...top.map((m) => Math.abs(m.total)), 1);
-  const pct = (v) => (total > 0 ? Math.round((v / total) * 1000) / 10 : 0);
+  const pct = (v) => (total > 0 ? (Math.round((v / total) * 1000) / 10).toLocaleString("ro-RO") : "0");
   const row = (name, amount, count, pctVal, attr, cls = "") => `
     <div class="mc-row ${attr ? "tappable" : ""} ${cls}" ${attr} ${attr ? 'role="button" tabindex="0"' : ""} aria-label="Tranzacțiile cu ${escapeHtml(name)}">
       <div class="mc-head"><span class="mc-name">${escapeHtml(name)}</span><span class="mc-amount">${formatMoney(amount, baseCur)}</span></div>
