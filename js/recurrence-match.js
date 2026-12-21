@@ -47,6 +47,35 @@ function accountFits(o, r) {
   return r.account === o.account || r.toAccount === o.account;
 }
 
+// Tipul trebuie să coincidă: un transfer sau o investiție nu se împerechează cu o cumpărătură,
+// chiar dacă suma și contul se potrivesc (ex. transferul XTB de 100 EUR vs o comandă Amazon de 96,72 EUR
+// din același cont Revolut, în aceeași săptămână). Transfer și investiție sunt amândouă mișcări între conturi.
+const TRANSFER_LIKE = new Set(["transfer", "investitie"]);
+const kind = (v) => String(v || "").trim().toLowerCase();
+
+export function typeFits(o, r) {
+  const a = kind(o.type);
+  const b = kind(r.type);
+  if (!a || !b) return true;
+  if (a === b) return true;
+  return TRANSFER_LIKE.has(a) && TRANSFER_LIKE.has(b);
+}
+
+// Categoria, când există de ambele părți, trebuie să fie aceeași („cadouri" nu explică o investiție).
+export function categoryFits(o, r) {
+  const a = kind(o.category);
+  const b = kind(r.category);
+  if (!a || !b) return true;
+  return a === b;
+}
+
+// Pentru un transfer cu destinație cunoscută, rândul trebuie să meargă în același cont destinație.
+export function destinationFits(o, r) {
+  if (!TRANSFER_LIKE.has(kind(o.type))) return true;
+  if (!o.toAccount) return true;
+  return Boolean(r.toAccount) && r.toAccount === o.toAccount;
+}
+
 function windowFits(o, r, before, after) {
   const a = dayNum(o.date);
   const b = dayNum(r.date);
@@ -100,6 +129,7 @@ export function matchOccurrences(occurrences, state, { before = WINDOW_BEFORE, a
     const list = [];
     if (amount !== null) {
       for (const r of rows) {
+        if (!typeFits(o, r) || !categoryFits(o, r) || !destinationFits(o, r)) continue;
         if (!currencyFits(o, r) || !accountFits(o, r) || !windowFits(o, r, before, after)) continue;
         const ra = num(r.amount);
         if (ra === null || ra <= 0) continue;
@@ -149,3 +179,37 @@ export function matchOccurrences(occurrences, state, { before = WINDOW_BEFORE, a
 }
 
 export const isClosed = (status) => status === "recorded";
+
+// Rândurile scrise chiar de o recurență (aceeași regulă), cele mai recente primele.
+// Se folosesc doar pentru informarea „cu X mai puțin decât ultima dată", nu pentru potrivire.
+export function occurrenceRowsFor(ruleId, rows) {
+  const id = String(ruleId || "").trim();
+  if (!id) return [];
+  return (rows || [])
+    .filter((r) => {
+      const src = String(r.source || "");
+      return (
+        String(r.bill || "") === id ||
+        src.startsWith(`review-v1:${id}@`) ||
+        src.startsWith(`bill-review-v1:${id}@`) ||
+        src.startsWith(`review:${id}@`)
+      );
+    })
+    .sort((a, b) => (dayNum(b.date) || 0) - (dayNum(a.date) || 0));
+}
+
+// Ultima scadență înregistrată strict înainte de data scadenței curente (fără rândul scadenței curente).
+export function previousOccurrence(ruleId, rows, current) {
+  const curDay = current ? dayNum(current.date) : null;
+  const curId = current ? current.id : "";
+  return (
+    occurrenceRowsFor(ruleId, rows).find((r) => {
+      if (curId && r.id === curId) return false;
+      const d = dayNum(r.date);
+      if (d === null) return false;
+      if (curDay !== null && d >= curDay) return false;
+      const a = num(r.amount);
+      return a !== null && a > 1;
+    }) || null
+  );
+}

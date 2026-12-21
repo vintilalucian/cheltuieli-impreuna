@@ -2,7 +2,7 @@ import { readRecurrences, saveRecurrence, deleteRecurrence, skipRecurrenceOccurr
 import { createTransactionSaveSession } from './transaction-save.js';
 import { store } from './store.js';
 import { ruleMethodLabel, renderDatedAgenda } from './manual-bills.js';
-import { matchOccurrences, isClosed, knownAmount } from './recurrence-match.js';
+import { matchOccurrences, isClosed, knownAmount, ledgerRows, previousOccurrence } from './recurrence-match.js';
 
 // Review-before-post. A due occurrence is only a card. Nothing reaches the ledger until the user taps "Înregistrează",
 // and then it goes through the same save pipeline as a manual entry, with a stable ID and source for the occurrence.
@@ -69,6 +69,43 @@ export function createRecurrenceView({ context, refresh, notify }) {
     const sel=`<div class="field"><label>Ce scadență înregistrezi acum</label><select class="input" id="rr-early-occ">${o.map(d=>`<option value="${esc(d)}" ${d===early.occ?'selected':''}>${esc(fmtDate(d))}</option>`).join('')}</select></div>`;
     return `<section class="card"><div class="rr-rule-head"><h2 class="card-title">Introdu acum: ${esc(r.name)}</h2></div><p class="card-sub">Verifici suma, conturile și data, apoi apeși Înregistrează. Scadența aleasă mai jos se consideră rezolvată: la scadență nu mai apare niciun card și nu se înregistrează a doua oară.</p>${sel}</section>`+reviewCard(early.item);
   }
+  // Comparația cu scadența anterioară a aceleiași recurențe (ca în TimelyBills): informare, nu avertisment.
+  const lastPaid = (i) => { try { return previousOccurrence(i.ruleId, ledgerRows(context()), i); } catch { return null; } };
+  const diffLabel = (a, b, cur) => `${money(Math.abs(a - b), cur)} mai ${a < b ? 'puțin' : 'mult'}`;
+  function lastLine(i) {
+    const p = lastPaid(i);
+    if (!p) return '';
+    const a = Number(i.amount) || 0, b = Number(p.amount) || 0;
+    const tail = Math.abs(a - b) < 0.011 ? 'suma sugerată e aceeași.' : `suma sugerată e cu ${diffLabel(a, b, i.currency)}.`;
+    return `<p class="rr-last">Ultima dată: <b>${esc(money(b, p.currency))}</b> pe ${esc(fmtDate(p.date))} — ${esc(tail)}</p>`;
+  }
+  function vsLastText(i, amount) {
+    const p = lastPaid(i);
+    if (!p) return '';
+    const a = Number(String(amount == null ? '' : amount).replace(',', '.'));
+    const b = Number(p.amount) || 0;
+    const label = `ultima dată: ${money(b, p.currency)} pe ${fmtDate(p.date)}`;
+    if (!Number.isFinite(a) || a <= 0 || Math.abs(a - b) < 0.011) return `La fel ca ${label}.`;
+    return `Cu ${diffLabel(a, b, p.currency)} decât ${label}.`;
+  }
+  // Blocul „posibilă potrivire": toate detaliile rândului găsit, ca să nu mai fie nevoie de altă explicație.
+  // Câmpurile care lipsesc pe rând (ex. un transfer nu are comerciant sau categorie) nu se afișează deloc.
+  function matchBlock(i, st) {
+    const c = st && st.candidate; if (!c || !c.row) return '';
+    const row = c.row;
+    const catName = (id) => { const o = (context().categories || []).find(x => x.id === id); return o ? `${o.emoji ? o.emoji + ' ' : ''}${o.name}` : (id || ''); };
+    const cells = [];
+    const cell = (l, v) => { if (v === undefined || v === null || String(v).trim() === '') return; cells.push(`<div><span>${esc(l)}</span><strong>${esc(v)}</strong></div>`); };
+    cell('Data', fmtDate(row.date));
+    cell('Sumă', money(row.amount, row.currency));
+    cell('Comerciant', row.merchant);
+    cell('Categorie', row.category ? catName(row.category) : '');
+    cell('Tip', typeLabel[row.type] || row.type);
+    cell('Cont', accountName(row.account) + (row.toAccount ? ' → ' + accountName(row.toAccount) : ''));
+    const diff = Number(c.diff) || 0;
+    const diffTxt = Math.abs(diff) < 0.011 ? 'Aceeași sumă ca suma sugerată.' : `Cu ${money(Math.abs(diff), row.currency)} mai ${diff < 0 ? 'puțin' : 'mult'} decât suma sugerată (${money(i.amount, i.currency)}).`;
+    return `<div class="rr-match"><div class="rr-match-head"><span class="mb-kind">POSIBILĂ POTRIVIRE</span> în registru</div><div class="rr-match-grid">${cells.join('')}</div>${row.description ? `<p class="rr-match-desc"><b>Descriere:</b> ${esc(String(row.description))}</p>` : ''}<p class="rr-match-diff">${esc(diffTxt)}</p><div class="btn-row"><button type="button" class="btn btn-secondary" role="button" data-view-expense="${esc(row.id)}">Deschide tranzacția</button><button type="button" class="btn btn-secondary" data-rr-same="${esc(i.key)}">E aceeași plată</button></div><p class="rr-match-note">Poți confirma doar plata de azi. Rândul din ${esc(fmtDate(row.date))} se deschide doar pentru verificare; de aici nu se modifică nimic în el.</p></div>`;
+  }
   function closedCard(i, st) {
     const row = st.row;
     const ref = row ? `${esc(fmtDate(row.date))} · ${esc(money(row.amount,row.currency))}${row.toAccount?' → '+esc(accountName(row.toAccount)):''}${row.description?' · '+esc(String(row.description).slice(0,80)):''}` : '';
@@ -84,9 +121,10 @@ export function createRecurrenceView({ context, refresh, notify }) {
     const cur=accObj(d.account)?.currency||i.currency, k=esc(i.key), isT=i.type==='transfer'||i.type==='investitie', dcur=accObj(d.toAccount)?.currency||'';
     return `<article class="card rr-review-card ${cls}" data-card="${k}"><div class="rr-rule-head"><strong class="rr-title">${esc(i.name)}</strong><strong>${esc(money(i.amount,i.currency))} <small class="card-sub">sugerat</small></strong></div><div class="card-sub">${ruleMethodLabel(i.ruleId,i.type)} · ${esc(typeLabel[i.type]||i.type)} · ${esc(label)} · ${esc(accountName(i.account))}${i.toAccount?' → '+esc(accountName(i.toAccount)):''}</div>`+
       (!isE?`<button type="button" class="mb-link" data-rr-edit="${esc(i.ruleId)}">Editează recurența</button>`:'')+
-      `${st0.status==='mismatch'&&st0.candidate?`<p class="mb-hint">Am găsit ${esc(money(st0.candidate.row.amount,st0.candidate.row.currency))} pe ${esc(fmtDate(st0.candidate.row.date))}, diferență ${esc(money(Math.abs(st0.candidate.diff),st0.candidate.row.currency))} față de suma sugerată. Cardul rămâne de confirmat.</p>`:''}${st0.status==='ambiguous'&&Array.isArray(st0.candidates)?`<p class="mb-hint">${st0.candidates.length} plăți cu suma potrivită în interval. Nu se închide singur; verifică în extras.</p>`:''}`+`<details class="mb-more" ${isE||cardErrors[i.key]?'open':''}><summary>Înregistrează</summary>`+
+      lastLine(i)+
+      `${matchBlock(i, st0)}${st0.status==='ambiguous'&&Array.isArray(st0.candidates)?`<p class="mb-hint">${st0.candidates.length} plăți cu suma potrivită în interval. Nu se închide singur; verifică în extras.</p>`:''}`+`<details class="mb-more" ${isE||cardErrors[i.key]?'open':''}><summary>Înregistrează</summary>`+
       (i.note?`<details class="mb-more"><summary>Detalii și surse</summary><p class="rr-note" style="white-space:pre-wrap">${esc(i.note)}</p></details>`:'')+
-      `<div class="form-grid rr-editor-grid"><div class="field"><label>Sumă (<span data-cur="${k}">${esc(cur)}</span>)</label><input class="input" inputmode="decimal" data-f="amount" data-k="${k}" value="${esc(d.amount)}"></div>`+
+      `<div class="form-grid rr-editor-grid"><div class="field"><label>Sumă (<span data-cur="${k}">${esc(cur)}</span>)</label><input class="input" inputmode="decimal" data-f="amount" data-k="${k}" value="${esc(d.amount)}"><div class="rr-amount-hint" data-vs-last="${k}">${esc(vsLastText(i, d.amount))}</div></div>`+
       `<div class="field"><label>${isT?'Din contul':'Cont'}</label><select class="input" data-f="account" data-k="${k}">${opts(d.account)}</select></div>`+
       (isT?`<div class="field"><label>În contul</label><select class="input" data-f="toAccount" data-k="${k}">${opts(d.toAccount,d.account)}</select></div><div class="field"><label>Suma primită${dcur?' ('+esc(dcur)+')':''}${dcur&&dcur!==cur?'':' (opțional)'}</label><input class="input" inputmode="decimal" data-f="toAmount" data-k="${k}" value="${esc(d.toAmount)}" placeholder="${dcur&&dcur!==cur?'obligatoriu, din extras':''}"></div>`:'')+
       `<div class="field"><label>${isE?'Data tranzacției (scadența: '+esc(fmtDate(i.date))+')':'Data înregistrării'}</label><input class="input" type="date" data-f="date" data-k="${k}" value="${esc(d.date)}"></div></div>`+
@@ -216,7 +254,8 @@ export function createRecurrenceView({ context, refresh, notify }) {
     root.querySelectorAll('[data-rr-edit]').forEach(b=>b.onclick=()=>{error='';selected=b.dataset.rrEdit;draft={...rule()};editing=true;refresh();});
     root.querySelectorAll('[data-rr-post]').forEach(b=>b.onclick=()=>post(b.dataset.rrPost));
     root.querySelectorAll('[data-rr-skip]').forEach(b=>b.onclick=()=>{const i=findItem(b.dataset.rrSkip);if(!i){notify('Scadența asta nu mai e în listă. Apasă Reîncarcă și încearcă din nou.',6000);return;}if(!confirm(`Omiți scadența ${fmtDate(i.date)} pentru ${i.name}? Nu se înregistrează nimic.`))return;perform(async()=>{setData((await request(skipRecurrenceOccurrence,i.ruleId,i.date)).recurrenceState);notify('Scadența a fost omisă. Recurența rămâne activă.',4000);});});
-    root.querySelectorAll('[data-f]').forEach(el=>{const h=()=>{const d=drafts[el.dataset.k];if(!d)return;d[el.dataset.f]=el.value;if(el.dataset.f==='account'){const c=root.querySelector(`[data-cur="${CSS.escape(el.dataset.k)}"]`);if(c)c.textContent=accObj(el.value)?.currency||'';}};el.oninput=h;el.onchange=h;});
+    root.querySelectorAll('[data-rr-same]').forEach(b=>b.onclick=()=>{const i=findItem(b.dataset.rrSame);if(!i)return;const st=reviewMatch().get(i.key)||{};const row=st.candidate&&st.candidate.row;if(!confirm(`Plata din ${row?fmtDate(row.date):'registru'} e aceeași cu scadența din ${fmtDate(i.date)}? Scadența se închide fără să se înregistreze nimic nou.`))return;perform(async()=>{setData((await request(skipRecurrenceOccurrence,i.ruleId,i.date)).recurrenceState);notify('Scadența a fost închisă. Plata era deja în registru.',4000);});});
+    root.querySelectorAll('[data-f]').forEach(el=>{const h=()=>{const d=drafts[el.dataset.k];if(!d)return;d[el.dataset.f]=el.value;if(el.dataset.f==='account'){const c=root.querySelector(`[data-cur="${CSS.escape(el.dataset.k)}"]`);if(c)c.textContent=accObj(el.value)?.currency||'';}if(el.dataset.f==='amount'){const v=root.querySelector(`[data-vs-last="${CSS.escape(el.dataset.k)}"]`);const it=findItem(el.dataset.k);if(v&&it)v.textContent=vsLastText(it,el.value);}};el.oninput=h;el.onchange=h;});
     on('#rr-toggle',()=>perform(async()=>{const r=rule();setData((await request(saveRecurrence,{...r,status:r.status==='active'?'paused':'active'},r.revision)).recurrenceState);}));
     on('#rr-delete',()=>{const r=rule();if(!r)return;if(!confirm(`Ștergi definitiv recurența „${r.name}”? Scadențele viitoare dispar. Ce e deja înregistrat rămâne în registru.`))return;perform(async()=>{setData((await request(deleteRecurrence,r.id,r.revision)).recurrenceState);selected='';notify('Recurența a fost ștearsă. Înregistrările din registru au rămas.',5000);});});
     const f=root.querySelector('#rr-form');if(!f)return;

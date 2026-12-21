@@ -1348,3 +1348,20 @@ button.mb-link { cursor:pointer; }
 [data-theme="dark"] .mb-hint { background:rgba(180,83,9,.22); }
 [data-theme="dark"] .mb-state-recorded { background:#14532d; color:#dcfce7; }
 [data-theme="dark"] .mb-due.ok { color:#86efac; }
+
+/* Cardul de recurență: comparația cu ultima scadență + detaliile potrivirii găsite în registru */
+.rr-last{margin-top:8px;padding:8px 10px;border-left:4px solid #93b4ed;border-radius:8px;background:var(--surface);font-size:.82rem;overflow-wrap:anywhere}
+.rr-match{margin-top:10px;padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--surface-alt)}
+.rr-match-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-weight:700;font-size:.86rem;margin-bottom:10px}
+.rr-match-head .mb-kind{background:#fde68a;color:#78350f}
+.rr-match-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px}
+.rr-match-grid span{display:block;font-size:11px;opacity:.7;margin-bottom:2px}
+.rr-match-grid strong{display:block;font-size:.88rem;overflow-wrap:anywhere}
+.rr-match-desc{margin:10px 0 0;font-size:.8rem;line-height:1.5;opacity:.85;overflow-wrap:anywhere}
+.rr-match-diff{margin:10px 0 0;font-size:.86rem;font-weight:600}
+.rr-match .btn-row{margin-top:10px;display:flex;gap:8px;flex-wrap:wrap}
+.rr-match .btn-row .btn{font-size:.82rem;padding:8px 12px}
+.rr-match-note{margin:10px 0 0;font-size:.78rem;opacity:.75;line-height:1.5}
+.rr-amount-hint{margin-top:6px;font-size:.8rem;color:#475569}
+[data-theme="dark"] .rr-amount-hint{color:#cbd5e1}
+[data-theme="dark"] .rr-match-head .mb-kind{background:#78350f;color:#fde68a}
