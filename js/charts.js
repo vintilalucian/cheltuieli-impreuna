@@ -227,10 +227,10 @@ export function renderMerchantChart(merchants, noMerchant, total, baseCur, limit
   const restCount = rest.reduce((s, m) => s + m.count, 0);
   const html = top.map((m) => row(m.name, m.total, m.count, pct(m.total), `data-chart-merchant="${escapeHtml(m.name)}"`)).join("")
     + (rest.length ? row(`Alte ${rest.length} comercianți`, restTotal, restCount, pct(restTotal), "", "mc-rest") : "")
-    + (noMerchant && noMerchant.count ? row("Fără comerciant", noMerchant.total, noMerchant.count, pct(noMerchant.total), "", "mc-rest") : "");
+    + (noMerchant && noMerchant.count ? row("Fără comerciant", noMerchant.total, noMerchant.count, pct(noMerchant.total), `data-chart-merchant-none="1"`, "mc-rest") : "");
   const tableRows = [
     ...list.map((m) => ({ attr: `data-chart-merchant="${escapeHtml(m.name)}" class="tappable" role="button" tabindex="0"`, cells: [m.name, m.count, formatMoney(m.total, baseCur), pct(m.total) + "%"] })),
-    ...(noMerchant && noMerchant.count ? [{ attr: ``, cells: ["Fără comerciant", noMerchant.count, formatMoney(noMerchant.total, baseCur), pct(noMerchant.total) + "%"] }] : [])
+    ...(noMerchant && noMerchant.count ? [{ attr: `data-chart-merchant-none="1" class="tappable" role="button" tabindex="0"`, cells: ["Fără comerciant", noMerchant.count, formatMoney(noMerchant.total, baseCur), pct(noMerchant.total) + "%"] }] : [])
   ];
   return reportView("merchants", `<div class="merchant-chart">${html}</div>`, ["Comerciant", "Înregistrări", "Cheltuieli nete", "Pondere"], tableRows, ["Total", formatMoney(total, baseCur)]);
 }
