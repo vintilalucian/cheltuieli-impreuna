@@ -1365,3 +1365,24 @@ button.mb-link { cursor:pointer; }
 .rr-amount-hint{margin-top:6px;font-size:.8rem;color:#475569}
 [data-theme="dark"] .rr-amount-hint{color:#cbd5e1}
 [data-theme="dark"] .rr-match-head .mb-kind{background:#78350f;color:#fde68a}
+
+/* Grafice: selector de perioadă global + grafic pe comerciant */
+.period-bar{display:flex;gap:8px;overflow-x:auto;padding:2px 0 6px;margin:0 -2px;-webkit-overflow-scrolling:touch;scrollbar-width:thin}
+.period-chip{flex:0 0 auto;border:1px solid var(--border);border-radius:999px;padding:7px 12px;background:var(--surface);color:var(--text);font:inherit;font-size:.85rem;cursor:pointer;white-space:nowrap}
+.period-chip[aria-pressed="true"]{background:var(--primary);border-color:var(--primary);color:#fff;font-weight:600}
+.period-range{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;margin-top:6px;font-size:.84rem;color:var(--text-muted)}
+.period-range b{color:var(--text);font-size:.9rem}
+.period-custom{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:end;margin-top:10px}
+.period-custom .btn{grid-column:1/-1;margin-top:2px}
+.period-custom .input{width:100%;min-width:0}
+.period-custom label{display:block;font-size:11px;opacity:.7;margin-bottom:3px}
+.mc-row{padding:10px 0;border-bottom:1px solid var(--border)}
+.mc-row:last-child{border-bottom:0}
+.mc-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.mc-name{font-weight:600;font-size:.92rem;overflow-wrap:anywhere}
+.mc-amount{font-variant-numeric:tabular-nums;font-weight:700;white-space:nowrap}
+.mc-bar{height:8px;border-radius:999px;background:var(--surface-alt);margin:6px 0 4px;overflow:hidden}
+.mc-bar i{display:block;height:100%;border-radius:999px;background:var(--primary)}
+.mc-sub{font-size:.78rem;color:var(--text-muted)}
+.mc-rest .mc-name{font-weight:500}
+.mc-rest .mc-bar i{background:#94a3b8}

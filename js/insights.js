@@ -10,9 +10,15 @@ export function formatMoney(amount, currencySymbolOrCode = "RON") {
   return `${formatted} ${currencySymbolOrCode}`;
 }
 
-export function computeMonthlyAnalytics(store, year, month, scope = "all") {
+export function computeMonthlyAnalytics(store, year, month, scope = "all", period = null) {
   const baseCur = store.state.settings.baseCurrency || "RON";
-  const allVisibleMonth = store.getVisibleExpenses({ year, month, scope });
+  // Perioada globală aleasă în Grafice. Când există, toate calculele de mai jos se fac pe intervalul ei,
+  // nu pe luna din navigator. Fără ea, pagina se comportă exact ca înainte.
+  const per = period && /^\d{4}-\d{2}-\d{2}$/.test(String(period.from || "")) && /^\d{4}-\d{2}-\d{2}$/.test(String(period.to || "")) ? period : null;
+  const inRange = (d) => !!per && String(d || "") >= per.from && String(d || "") <= per.to;
+  const allVisibleMonth = per
+    ? store.getVisibleExpenses({ scope }).filter((e) => inRange(e.date))
+    : store.getVisibleExpenses({ year, month, scope });
   const ledger = computeLedgerSummary(allVisibleMonth, { baseCurrency: store.state.isDemoMode ? null : baseCur });
 
   // Solduri conturi calculate conform formulei v4 (respectând vizibilitatea Proprietar email vs comun)
@@ -25,13 +31,18 @@ export function computeMonthlyAnalytics(store, year, month, scope = "all") {
     store.getActiveEmail()
   );
 
-  // Luna precedentă pentru comparație (cheltuieli nete)
-  const prevDate = new Date(year, month - 1, 1);
-  const prevTransactions = store.getVisibleExpenses({
-    year: prevDate.getFullYear(),
-    month: prevDate.getMonth(),
-    scope
-  });
+  // Perioada de comparație: luna precedentă, sau intervalul de aceeași lungime dinaintea perioadei alese.
+  let prevTransactions;
+  if (per) {
+    const from = new Date(per.from + "T12:00:00Z"), to = new Date(per.to + "T12:00:00Z");
+    const span = Math.round((to - from) / 86400000) + 1;
+    const prevTo = new Date(from.getTime() - 86400000).toISOString().slice(0, 10);
+    const prevFrom = new Date(from.getTime() - span * 86400000).toISOString().slice(0, 10);
+    prevTransactions = store.getVisibleExpenses({ scope }).filter((e) => String(e.date || "") >= prevFrom && String(e.date || "") <= prevTo);
+  } else {
+    const prevDate = new Date(year, month - 1, 1);
+    prevTransactions = store.getVisibleExpenses({ year: prevDate.getFullYear(), month: prevDate.getMonth(), scope });
+  }
   const prevLedger = computeLedgerSummary(prevTransactions, { baseCurrency: store.state.isDemoMode ? null : baseCur });
 
   const total = ledger.cheltuieliNete;
@@ -121,9 +132,52 @@ export function computeMonthlyAnalytics(store, year, month, scope = "all") {
     }
   });
 
+  // Perioade lungi: barele pe zi devin ilizibile, deci grupăm pe lună (peste ~2 luni).
+  let bucket = "day";
+  let dailySeries = dailyTotals;
+  if (per) {
+    const from = new Date(per.from + "T12:00:00Z"), to = new Date(per.to + "T12:00:00Z");
+    const span = Math.round((to - from) / 86400000) + 1;
+    if (span > 62) {
+      bucket = "month";
+      const map = new Map();
+      expenseLike.forEach((e) => {
+        if (!e.date || (e.type || "cheltuiala") !== "cheltuiala") return;
+        const k = String(e.date).slice(0, 7);
+        map.set(k, round2((map.get(k) || 0) + (Number(e.baseAmount) || 0)));
+      });
+      const keys = [];
+      const cur = new Date(from.getUTCFullYear(), from.getUTCMonth(), 1);
+      while (cur <= to) {
+        keys.push(`${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, "0")}`);
+        cur.setMonth(cur.getMonth() + 1);
+      }
+      dailySeries = keys.map((k, i) => ({ day: i + 1, label: MONTHS_SHORT_RO[Number(k.slice(5, 7)) - 1], key: k, total: map.get(k) || 0 }));
+    }
+  }
+
+  // Cheltuieli pe comerciant (nete, cu numărul de tranzacții). Ce n-are comerciant se strânge separat,
+  // ca totalul graficului să se lege cu cifra din capul paginii.
+  const merchMap = new Map();
+  let noMerchantTotal = 0;
+  let noMerchantCount = 0;
+  expenseLike.forEach((e) => {
+    const type = e.type || "cheltuiala";
+    const val = type === "venit" ? -(Number(e.baseAmount) || 0) : (Number(e.baseAmount) || 0);
+    const name = String(e.merchant || "").trim();
+    if (!name) { noMerchantTotal = round2(noMerchantTotal + val); noMerchantCount += 1; return; }
+    const entry = merchMap.get(name) || { name, total: 0, count: 0 };
+    entry.total = round2(entry.total + val);
+    entry.count += 1;
+    merchMap.set(name, entry);
+  });
+  const merchants = Array.from(merchMap.values()).sort((a, b) => b.total - a.total);
+  const merchantsTotal = round2(merchants.reduce((s, m) => s + m.total, 0));
+
   const now = new Date();
-  const isCurrentMonth = now.getFullYear() === year && now.getMonth() === month;
-  const elapsedDays = isCurrentMonth ? Math.max(1, now.getDate()) : daysInMonth;
+  const isCurrentMonth = !per && now.getFullYear() === year && now.getMonth() === month;
+  const periodDays = per ? Math.round((new Date(per.to + "T12:00:00Z") - new Date(per.from + "T12:00:00Z")) / 86400000) + 1 : 0;
+  const elapsedDays = per ? Math.max(1, periodDays) : (isCurrentMonth ? Math.max(1, now.getDate()) : daysInMonth);
   const dailyAvg = total / elapsedDays;
   const projectedTotal = isCurrentMonth ? dailyAvg * daysInMonth : total;
 
@@ -133,8 +187,16 @@ export function computeMonthlyAnalytics(store, year, month, scope = "all") {
 
   // Trend ultimele 6 luni (cheltuieli pe parteneri)
   const trend6Months = [];
-  for (let i = 5; i >= 0; i--) {
-    const d = new Date(year, month - i, 1);
+  const trendMonths = [];
+  if (per) {
+    const from = new Date(per.from + "T12:00:00Z"), to = new Date(per.to + "T12:00:00Z");
+    const cur = new Date(from.getUTCFullYear(), from.getUTCMonth(), 1);
+    while (cur <= to && trendMonths.length < 13) { trendMonths.push(new Date(cur)); cur.setMonth(cur.getMonth() + 1); }
+  } else {
+    for (let i = 5; i >= 0; i--) trendMonths.push(new Date(year, month - i, 1));
+  }
+  for (let i = 0; i < trendMonths.length; i++) {
+    const d = trendMonths[i];
     const mTx = store.getVisibleExpenses({ year: d.getFullYear(), month: d.getMonth(), scope });
     let mP1 = 0;
     let mP2 = 0;
@@ -182,7 +244,13 @@ export function computeMonthlyAnalytics(store, year, month, scope = "all") {
     p2Shared,
     byCategory,
     byCurrency,
-    dailyTotals,
+    dailyTotals: dailySeries,
+    bucket,
+    period: per,
+    merchants,
+    merchantsTotal,
+    noMerchantTotal,
+    noMerchantCount,
     weekdayTotals,
     trend6Months,
     insights

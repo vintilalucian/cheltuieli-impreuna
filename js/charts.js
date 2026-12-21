@@ -183,14 +183,14 @@ export function renderDailyBarsChart(dailyTotals, baseCur) {
       const bh = d.total > 0 ? Math.max(4, (d.total / maxVal) * chartH) : 2;
       const x = i * step + (step - barW) / 2;
       const y = padT + chartH - bh;
-      const showTick = d.day === 1 || d.day % 5 === 0 || d.day === dailyTotals.length;
+      const showTick = d.label ? true : (d.day === 1 || d.day % 5 === 0 || d.day === dailyTotals.length);
       return `
-        <g class="tappable" data-chart-day="${d.day}" role="button" aria-label="Ziua ${d.day}">
+        <g class="tappable" data-chart-day="${d.day}" role="button" aria-label="${d.label ? d.label : "Ziua " + d.day}">
           <rect x="${i * step}" y="0" width="${step}" height="${h}" fill="transparent"/>
           <rect x="${x}" y="${y}" width="${barW}" height="${bh}" rx="3" fill="${d.total > 0 ? "var(--primary)" : "var(--border)"}" opacity="${d.total > 0 ? 0.9 : 0.35}">
-            <title>Ziua ${d.day}: ${formatMoney(d.total, baseCur)}</title>
+            <title>${d.label ? d.label : "Ziua " + d.day}: ${formatMoney(d.total, baseCur)}</title>
           </rect>
-          ${showTick ? `<text x="${x + barW / 2}" y="${h - 6}" text-anchor="middle" class="bar-axis-label">${d.day}</text>` : ""}
+          ${showTick ? `<text x="${x + barW / 2}" y="${h - 6}" text-anchor="middle" class="bar-axis-label">${escapeHtml(String(d.label || d.day))}</text>` : ""}
         </g>
       `;
     })
@@ -202,6 +202,37 @@ export function renderDailyBarsChart(dailyTotals, baseCur) {
     </svg>
   `;
   return reportView('daily',chart,['Zi','Cheltuieli brute'],dailyTotals.map(d=>({attr:`data-chart-day="${d.day}" class="tappable" role="button" tabindex="0"`,cells:[d.day,formatMoney(d.total,baseCur)]})),['Total brut lunar',formatMoney(dailyTotals.reduce((s,d)=>s+d.total,0),baseCur)]);
+}
+
+/**
+ * Grafic pe comerciant: bare orizontale, cu suma, numărul de tranzacții și ponderea.
+ * Rândul „Fără comerciant" închide lista, ca totalul să se lege cu cifra din capul paginii.
+ */
+export function renderMerchantChart(merchants, noMerchant, total, baseCur, limit = 8) {
+  const list = Array.isArray(merchants) ? merchants : [];
+  const top = list.slice(0, limit);
+  const rest = list.slice(limit);
+  if (!top.length && !(noMerchant && noMerchant.count)) {
+    return `<div class="chart-empty">Nu există cheltuieli cu comerciant în perioada aleasă.</div>`;
+  }
+  const max = Math.max(...top.map((m) => Math.abs(m.total)), 1);
+  const pct = (v) => (total > 0 ? Math.round((v / total) * 1000) / 10 : 0);
+  const row = (name, amount, count, pctVal, attr, cls = "") => `
+    <div class="mc-row ${attr ? "tappable" : ""} ${cls}" ${attr} ${attr ? 'role="button" tabindex="0"' : ""} aria-label="Tranzacțiile cu ${escapeHtml(name)}">
+      <div class="mc-head"><span class="mc-name">${escapeHtml(name)}</span><span class="mc-amount">${formatMoney(amount, baseCur)}</span></div>
+      <div class="mc-bar"><i style="width:${Math.max(2, Math.round((Math.abs(amount) / max) * 100))}%"></i></div>
+      <div class="mc-sub">${count} ${count === 1 ? "tranzacție" : "tranzacții"} · ${pctVal}%</div>
+    </div>`;
+  const restTotal = rest.reduce((s, m) => s + m.total, 0);
+  const restCount = rest.reduce((s, m) => s + m.count, 0);
+  const html = top.map((m) => row(m.name, m.total, m.count, pct(m.total), `data-chart-merchant="${escapeHtml(m.name)}"`)).join("")
+    + (rest.length ? row(`Alte ${rest.length} comercianți`, restTotal, restCount, pct(restTotal), "", "mc-rest") : "")
+    + (noMerchant && noMerchant.count ? row("Fără comerciant", noMerchant.total, noMerchant.count, pct(noMerchant.total), "", "mc-rest") : "");
+  const tableRows = [
+    ...list.map((m) => ({ attr: `data-chart-merchant="${escapeHtml(m.name)}" class="tappable" role="button" tabindex="0"`, cells: [m.name, m.count, formatMoney(m.total, baseCur), pct(m.total) + "%"] })),
+    ...(noMerchant && noMerchant.count ? [{ attr: ``, cells: ["Fără comerciant", noMerchant.count, formatMoney(noMerchant.total, baseCur), pct(noMerchant.total) + "%"] }] : [])
+  ];
+  return reportView("merchants", `<div class="merchant-chart">${html}</div>`, ["Comerciant", "Înregistrări", "Cheltuieli nete", "Pondere"], tableRows, ["Total", formatMoney(total, baseCur)]);
 }
 
 function formatCompact(num) {
