@@ -1386,3 +1386,25 @@ button.mb-link { cursor:pointer; }
 .mc-sub{font-size:.78rem;color:var(--text-muted)}
 .mc-rest .mc-name{font-weight:500}
 .mc-rest .mc-bar i{background:#94a3b8}
+
+/* ---- Recurențe: eticheta categoriei și lista unică (26 dec 2026) ---- */
+.cat-chip{display:inline-flex;align-items:center;gap:6px;font-size:.72rem;font-weight:700;padding:2px 9px 2px 7px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--text);white-space:nowrap}
+.cat-chip>i{width:7px;height:7px;border-radius:50%;display:inline-block;flex:0 0 auto}
+.cat-chip .e{font-size:.8rem;line-height:1}
+.cat-chip.is-type{border-style:dashed;background:var(--surface-alt);color:var(--text-muted)}
+.rec-list{list-style:none;margin:0;padding:0}
+.rec-row{padding:12px 0;border-top:1px solid rgba(128,128,128,.22)}
+.rec-row:first-child{border-top:0;padding-top:4px}
+.rec-top{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.rec-name{border:0;background:none;color:var(--text);font:inherit;font-weight:700;text-align:left;padding:0;cursor:pointer;overflow-wrap:anywhere}
+.rec-name:hover{text-decoration:underline}
+.rec-amt{font-weight:700;white-space:nowrap}
+.rec-mid{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px}
+.rec-meta{font-size:.8rem;color:var(--text-muted);margin-top:5px;overflow-wrap:anywhere}
+.rec-day{margin:18px 0 2px;font-size:.95rem;font-weight:700}
+.rec-day:first-of-type{margin-top:8px}
+.rr-total{margin-top:18px;padding-top:14px;border-top:1px solid var(--border)}
+.rr-total-row{display:flex;align-items:baseline;gap:8px;font-size:.95rem;margin:4px 0}
+.rr-total-row span{flex:1 1 auto}
+.rr-total-row strong{white-space:nowrap}
+.rr-total-row em{font-style:normal;font-size:.78rem;color:var(--text-muted)}
