@@ -86,6 +86,8 @@ export function billListRows() {
 }
 var KIND = { auto: ['AUTO', 'banca debitează automat, doar verifici'], manual: ['MANUAL', 'tu plătești'], unknown: ['METODĂ NECONFIRMATĂ', 'nu se știe încă cum se plătește'] };
 
+function hasCategory(id) { return Boolean(id) && (store.state.categories || []).some(c => c && (c.id === id || c.name === id)); }
+
 function investmentDestination(accId) {
   const a = (store.state.accounts || []).find(x => x && x.id === accId);
   return Boolean(a && a.type === 'investitii');
@@ -120,7 +122,7 @@ export function billOccurrence(b) {
     toAccount: def.toAccount || '',
     // Banii care intră într-un cont de investiții se mută între conturi, nu sunt cheltuială (Lucian, 26 dec).
     type: investmentDestination(def.toAccount) && (def.type || 'cheltuiala') === 'cheltuiala' ? 'investitie' : (def.type || 'cheltuiala'),
-    category: def.category || '',
+    category: def.category || (hasCategory(b.category) ? b.category : ''),
     bill: b
   };
 }
