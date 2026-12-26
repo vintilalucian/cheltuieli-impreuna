@@ -34,16 +34,62 @@ function meta(b) {
 }
 const norm = v => { v = String(v || '').toLowerCase(); return v === 'auto' || v === 'automat' ? 'auto' : v === 'manual' ? 'manual' : 'unknown'; };
 const kind = b => { const { m } = meta(b); return m.bankMethod ? norm(m.bankMethod) : norm(b.category); };
-export function ruleMethodLabel(ruleId, ruleType) {
+export function ruleMethodKind(ruleId, ruleType) {
   const bills = store.state.bills || [];
   let k = '';
   for (const x of bills) { const mp = meta(x).m.ruleBankMethods; if (mp && Object.prototype.hasOwnProperty.call(mp, ruleId)) { k = String(mp[ruleId]).toLowerCase(); break; } }
   if (!k) { const b = bills.find(x => x && meta(x).m.ruleId === ruleId); if (b) k = kind(b); }
-  if (k === 'income' || (!k && ruleType === 'venit')) return '<span class="mb-kind mb-income" title="venit, nu plată">VENIT</span>';
-  k = norm(k);
+  if (k === 'income' || (!k && ruleType === 'venit')) return 'income';
+  return norm(k);
+}
+export function ruleMethodLabel(ruleId, ruleType) {
+  const k = ruleMethodKind(ruleId, ruleType);
+  if (k === 'income') return '<span class="mb-kind mb-income" title="venit, nu plată">VENIT</span>';
   return `<span class="mb-kind mb-${k}" title="${esc(KIND[k][1])}">${KIND[k][0]}</span>`;
 }
+export function methodChip(kindValue) {
+  const k = KIND[kindValue] ? kindValue : 'unknown';
+  return `<span class="mb-kind mb-${k}" title="${esc(KIND[k][1])}">${KIND[k][0]}</span>`;
+}
+// Categoria rândului, așa cum e în foaie. Unde categoria lipsește (sau nu există în Categorii), se arată tipul.
+const TYPE_LABEL = { cheltuiala: 'Cheltuială', venit: 'Venit', transfer: 'Transfer', investitie: 'Investiție', ajustare: 'Ajustare sold', imprumut: 'Împrumut' };
+export function catChip(catId, type) {
+  const c = (store.state.categories || []).find(x => x && (x.id === catId || x.name === catId));
+  if (c) return `<span class="cat-chip"><i style="background:${esc(c.color || '#8a8984')}"></i>${c.emoji ? `<span class="e">${esc(c.emoji)}</span>` : ''}${esc(c.name)}</span>`;
+  return `<span class="cat-chip is-type" title="Categoria lipsește pe rând: se arată tipul">${esc(TYPE_LABEL[type] || type || 'Fără categorie')}</span>`;
+}
+// Toate facturile-recurență, ca date simple, pentru lista unică din Recurențe.
+export function billListRows() {
+  const states = billStates(store.state);
+  return billList(store.state).map(b => {
+    const st = states.get(b.id) || { status: 'open' };
+    const occ = st.occurrence || billOccurrence(b);
+    const mm = meta(b);
+    return {
+      key: 'bill:' + b.id,
+      billId: b.id,
+      ruleId: String(mm.m.ruleId || ''),
+      name: b.name || '',
+      date: occ.date || b.due || '',
+      amount: occ.amount,
+      currency: occ.currency || b.currency || '',
+      type: occ.type || 'cheltuiala',
+      category: occ.category || '',
+      account: occ.account || '',
+      toAccount: occ.toAccount || '',
+      every: FREQ[b.frequency] || b.frequency || '',
+      frequency: b.frequency || '',
+      method: kind(b),
+      status: st.status || 'open'
+    };
+  });
+}
 var KIND = { auto: ['AUTO', 'banca debitează automat, doar verifici'], manual: ['MANUAL', 'tu plătești'], unknown: ['METODĂ NECONFIRMATĂ', 'nu se știe încă cum se plătește'] };
+
+function investmentDestination(accId) {
+  const a = (store.state.accounts || []).find(x => x && x.id === accId);
+  return Boolean(a && a.type === 'investitii');
+}
 
 // Contul scadenței: id-ul salvat în entryDefaults sau numele contului din Sheet, transformat în id.
 function accountIdOf(b, m) {
@@ -72,7 +118,9 @@ export function billOccurrence(b) {
     currency: def.currency || b.currency || '',
     account: accountIdOf(b, m),
     toAccount: def.toAccount || '',
-    type: def.type || 'cheltuiala',
+    // Banii care intră într-un cont de investiții se mută între conturi, nu sunt cheltuială (Lucian, 26 dec).
+    type: investmentDestination(def.toAccount) && (def.type || 'cheltuiala') === 'cheltuiala' ? 'investitie' : (def.type || 'cheltuiala'),
+    category: def.category || '',
     bill: b
   };
 }
@@ -151,7 +199,7 @@ function row(b, t, states) {
     : `<button type="button" class="mb-link" data-mb-open="${esc(b.id)}">Înregistrează</button>${unknown ? `<button type="button" class="mb-link" data-mb-verify="${esc(b.id)}">Verificat</button>` : ''}<button type="button" class="mb-link" data-mb-skip="${esc(b.id)}">Omite scadența</button>`;
   return `<li class="mb-row" data-mb-entry="${esc(b.id)}">
     <div class="mb-top"><button type="button" class="mb-name" ${!closed && state !== 'pending' ? `data-mb-open="${esc(b.id)}"` : ''} style="border:0;background:none;color:inherit;font:inherit;font-weight:700;text-align:left;padding:0;cursor:pointer">${esc(b.name)} <small aria-hidden="true">✎</small></button>${amount}</div>
-    <div class="mb-mid"><span class="mb-kind mb-${k}" title="${esc(KIND[k][1])}">${KIND[k][0]}</span><span class="mb-due ${r.cls}">${esc(r.text)}</span><span class="mb-meta">${metaTxt}</span></div>
+    <div class="mb-mid"><span class="mb-kind mb-${k}" title="${esc(KIND[k][1])}">${KIND[k][0]}</span>${catChip(occ.category, occ.type)}<span class="mb-due ${r.cls}">${esc(r.text)}</span><span class="mb-meta">${metaTxt}</span></div>
     ${text ? `<div class="mb-note">${esc(text)}</div>` : ''}
     ${found}${hint}${choices}
     ${actions}
@@ -198,7 +246,7 @@ export function renderDatedAgenda(reviews = [], { rules = [] } = {}) {
   items.forEach(item => { let g=groups[groups.length-1]; if(!g || g.date!==item.date)groups.push(g={date:item.date,items:[]}); g.items.push(item); });
   const renderGroups = gs => gs.map(g => `<section class="mb-day" data-agenda-date="${esc(g.date)}"><h3 class="mb-dayh">${g.date===t?'Azi · ':''}${esc(fmtDate(g.date))} <span class="mb-count">${g.items.length}</span></h3>${g.items.map(i=>i.html).join('')}</section>`).join('');
   const near = groups.filter(g => dayNum(g.date)-dayNum(t)<=31), later=groups.filter(g => dayNum(g.date)-dayNum(t)>31);
-  let html = `<section class="card mb-card" data-dated-agenda="1"><div class="card-header"><div><h2 class="card-title">Facturi pe date</h2><div class="card-sub">Facturi și recurențe împreună, după data scadenței. MANUAL = tu plătești. AUTO = banca debitează, tu verifici suma și conturile înainte de Înregistrează. Nimic nu se plătește sau înregistrează automat. Un card se închide singur când plata e deja în registru.</div></div></div>`;
+  let html = `<section class="card mb-card" data-dated-agenda="1"><div class="card-header"><div><h2 class="card-title">Scadențe pe date</h2><div class="card-sub">Facturi, investiții și transferuri împreună, după data scadenței. MANUAL = tu plătești. AUTO = banca debitează, tu verifici suma și conturile înainte de Înregistrează. Nimic nu se plătește sau înregistrează automat. Un card se închide singur când plata e deja în registru.</div></div></div>`;
   html += near.length ? renderGroups(near) : '<p class="card-sub">Nicio scadență de verificat în următoarele 31 de zile.</p>';
   if(later.length)html += `<details class="mb-more"><summary>Mai târziu (${later.reduce((n,g)=>n+g.items.length,0)})</summary>${renderGroups(later)}</details>`;
   if(pending.length)html += `<div class="mb-pastbox"><h3>În curs de sincronizare (${pending.length})</h3>${grouped(pending.slice().sort((a,b)=>occDate(a).localeCompare(occDate(b))),t,states)}</div>`;
@@ -276,7 +324,7 @@ function openBillEntry(id, editing=false) {
   el.innerHTML=`<form class="form-grid"><div class="btn-row" style="justify-content:space-between;position:sticky;top:-20px;z-index:2;margin:-20px -20px 0;padding:16px 20px 10px;background:var(--surface,#fff);border-bottom:1px solid var(--border)"><h3 style="margin:0">${editing?'Editează recurența':'Înregistrează'}: ${esc(b.name)}</h3><button type="button" data-mb-close class="btn btn-secondary" aria-label="Închide">✕</button></div><p class="card-sub">Ajustează datele din plata reală. Nimic nu se înregistrează până nu confirmi. Nu inițiază o plată și nu bifează taskul.</p>${!editing&&known()?'<p role="alert">Această scadență are deja o înregistrare sau o cerere în așteptare. Verifică în Cheltuieli, fără să o introduci din nou.</p>':''}<div class="field"><label>Tip</label><select class="input" name="type" required><option value="">Alege tipul înregistrării</option><option value="cheltuiala">Cheltuială</option><option value="venit">Venit</option><option value="transfer">Transfer între conturi</option><option value="investitie">Investiție</option></select></div><div class="field"><label>Sumă</label><input class="input" name="amount" type="number" inputmode="decimal" step="0.01" min="0.01" required value="${defaults.amount!=null?esc(defaults.amount):unknown?'':esc(b.amount)}"></div><div class="field"><label>Cont</label><select class="input" name="account" required>${options(accounts,a=>a.name+' ('+a.currency+')',account?.id)}</select></div><div class="field" data-mb-destination hidden><label>Cont destinație</label><select class="input" name="toAccount">${options(accounts,a=>a.name+' ('+a.currency+')','')}</select><label>Suma primită (din extras, în moneda destinației)</label><input class="input" name="toAmount" type="number" step="0.01" min="0.01"></div><p class="card-sub" data-mb-currency>Reperul facturii: ${esc(b.currency||'monedă de confirmat')}. Verifică suma în moneda contului ales. Nu calculăm conversia.</p><div class="field"><label>Categorie</label><input class="input" name="categorySearch" type="search" placeholder="Caută categorie…" autocomplete="off"><select class="input" name="category">${options(categories,c=>(c.emoji||'')+' '+c.name,defaults.category||b.category)}</select></div><div class="field"><label>Data tranzacției</label><input class="input" name="date" type="date" required value="${today()}"></div><div class="field"><label>Descriere (opțional)</label><input class="input" name="description" value="${esc(defaults.description??b.name)}"></div><div class="field"><label>Metodă plată</label><select class="input" name="method"><option value="">Alege</option>${(store.state.settings.paymentMethods||['Card','Transfer bancar','Numerar']).map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join('')}</select></div><p class="card-sub" style="white-space:pre-wrap">${esc(mm.note.replace(TASKS_RE,''))}</p><p role="status" data-mb-status></p><div class="btn-row"><button type="button" class="btn btn-secondary" data-mb-close data-mb-cancel>Renunță</button><button class="btn btn-primary" type="submit" ${!editing&&known()?'disabled':''}>${editing?'Salvează recurența':'Înregistrează'}</button></div></form>`;
   document.body.append(el);el.showModal();const form=el.querySelector('form'),status=el.querySelector('[data-mb-status]'),submit=form.querySelector('[type=submit]');
   let busy=false,session=null;
-  if(defaults.type)form.elements.type.value=defaults.type;if(defaults.method)form.elements.method.value=defaults.method;if(defaults.toAccount)form.elements.toAccount.value=defaults.toAccount;if(defaults.toAmount)form.elements.toAmount.value=defaults.toAmount;
+  const occType=billOccurrence(b).type;if(occType)form.elements.type.value=occType;if(defaults.method)form.elements.method.value=defaults.method;if(defaults.toAccount)form.elements.toAccount.value=defaults.toAccount;if(defaults.toAmount)form.elements.toAmount.value=defaults.toAmount;
   if(editing){form.elements.date.closest('.field').hidden=true;el.querySelector('.card-sub').textContent='Salvezi setările pentru lunile următoare. Nu creează tranzacții, nu schimbă scadența și nu confirmă plata.';}
   form.elements.categorySearch.oninput=()=>{const sel=form.elements.category,current=sel.value,q=form.elements.categorySearch.value.toLocaleLowerCase('ro');sel.innerHTML=options(categories.filter(c=>c.id===current||c.name.toLocaleLowerCase('ro').includes(q)),c=>(c.emoji||'')+' '+c.name,current);};
   el.querySelectorAll('[data-mb-close]').forEach(x=>x.onclick=()=>{if(!busy){el.close();el.remove();}});

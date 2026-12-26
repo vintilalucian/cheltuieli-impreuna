@@ -1,7 +1,7 @@
 import { readRecurrences, saveRecurrence, deleteRecurrence, skipRecurrenceOccurrence, savePushSubscription, removePushSubscription } from './sheets-api.js';
 import { createTransactionSaveSession } from './transaction-save.js';
 import { store } from './store.js';
-import { ruleMethodLabel, renderDatedAgenda } from './manual-bills.js';
+import { ruleMethodLabel, renderDatedAgenda, catChip, methodChip, billListRows, ruleMethodKind } from './manual-bills.js';
 import { matchOccurrences, isClosed, knownAmount, ledgerRows, previousOccurrence } from './recurrence-match.js';
 
 // Review-before-post. A due occurrence is only a card. Nothing reaches the ledger until the user taps "Înregistrează",
@@ -142,19 +142,77 @@ export function createRecurrenceView({ context, refresh, notify }) {
     else { msg='Primești seara, după 19:30, o notificare doar când ai scadențe de verificat.'; btn='<button class="btn btn-primary" id="rr-push-on">Activează notificările</button>'; }
     return `<section class="card"><h2 class="card-title">Notificări</h2><p>${esc(msg)}</p>${btn}</section>`;
   }
-  function header() { return `<div class="view-head"><div><h1>Recurențe</h1><p class="card-sub">La scadență apare un card de verificat. Nimic nu intră în evidență până nu apeși Înregistrează.</p></div><div class="btn-row"><button class="btn btn-secondary" id="rr-refresh" ${busy?'disabled':''}>Reîncarcă</button><button class="btn btn-primary" id="rr-new" ${busy||!data?'disabled':''}>Adaugă recurență</button></div></div>${saving?'<p class="card-sub" role="status">Se salvează recurența… Modificarea se trimite în fundal.</p>':''}`; }
-  function rulesList() {
-    const rules=(data.rules||[]).filter(r=>r.mode==='review');
-    if(!rules.length) return '<section class="card"><h2 class="card-title">Nicio recurență adăugată</h2><p>Adaugă o recurență ca să primești carduri de verificat la scadență.</p></section>';
-    const rows=rules.map(r=>({r,date:r.status==='active'?(pendingItems().filter(i=>i.ruleId===r.id).map(i=>i.date).sort()[0]||nextOcc(r)):nextOcc(r)}));
-    const cmp=(a,b)=>(a.date||'9999').localeCompare(b.date||'9999')||a.r.name.localeCompare(b.r.name,'ro');
-    const active=rows.filter(x=>x.r.status==='active'&&x.date).sort(cmp);
-    const other=rows.filter(x=>x.r.status!=='active'||!x.date).sort(cmp);
-    const card=({r})=>`<article class="card rr-rule"><div class="rr-rule-head"><button class="rr-title" data-rr-open="${esc(r.id)}">${esc(r.name)}</button>${ruleMethodLabel(r.id,r.type)}<span class="badge">${r.status==='active'?'Activă':r.status==='paused'?'În pauză':esc(r.status)}</span></div><p><strong>${esc(money(r.amount,r.currency))}</strong> · ${esc(typeLabel[r.type]||r.type)}</p><p class="card-sub">${esc(accountName(r.account))}${r.toAccount?' → '+esc(accountName(r.toAccount)):''} · ${esc(every(r))}</p></article>`;
-    const groups=new Map();active.forEach(x=>{if(!groups.has(x.date))groups.set(x.date,[]);groups.get(x.date).push(x);});
-    return `<h2 class="card-title">Recurențe programate</h2><p class="card-sub">În ordine crescătoare, grupate după următoarea scadență neînregistrată. Facturile manuale rămân în Google Tasks. Înregistrarea în evidență nu confirmă plata sau debitarea bancară.</p>`+
-      [...groups].map(([date,list])=>`<section aria-label="Scadențe ${esc(fmtDate(date))}"><h3 class="card-title" style="margin:20px 0 12px">${esc(fmtDate(date))} <span class="badge">${list.length}</span></h3><div class="rr-list">${list.map(card).join('')}</div></section>`).join('')+
-      (other.length?`<section><h3 class="card-title" style="margin:20px 0 12px">În pauză / fără scadențe viitoare</h3><div class="rr-list">${other.map(card).join('')}</div></section>`:'');
+  function header() { return `<div class="view-head"><div><h1>Recurențe</h1><p class="card-sub">Toate recurențele, indiferent de tip, cu categoria pe fiecare rând. La scadență apare un card de verificat; nimic nu intră în evidență până nu apeși Înregistrează.</p></div><div class="btn-row"><button class="btn btn-secondary" id="rr-refresh" ${busy?'disabled':''}>Reîncarcă</button><button class="btn btn-primary" id="rr-new" ${busy||!data?'disabled':''}>Adaugă recurență</button></div></div>${saving?'<p class="card-sub" role="status">Se salvează recurența… Modificarea se trimite în fundal.</p>':''}`; }
+  // ---- Toate recurențele: facturi + reguli, indiferent de tip, cu categoria pe fiecare rând ----
+  // Categoria e cea din foaie; unde lipsește (sau nu există în Categorii), rândul arată tipul, ca să se vadă
+  // în care grămadă intră: ce iese din conturi sau ce se mută între conturi.
+  const catEntity = id => (context().categories || []).find(c => c && (c.id === id || c.name === id));
+  const normName = v => String(v || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  const BILL_PER_MONTH = { 'o-data': 0, saptamanal: 52 / 12, lunar: 1, '2-luni': 0.5, trimestrial: 1 / 3, semestrial: 1 / 6, anual: 1 / 12 };
+  const rulePerMonth = r => { const n = Number(r.interval) || 1; if (r.unit === 'day') return 30.44 / n; if (r.unit === 'week') return (52 / 12) / n; if (r.unit === 'year') return 1 / (12 * n); return 1 / n; };
+  const eurRate = c => { const cur = store.getCurrency(c), eur = store.getCurrency('EUR'); const r = (Number(cur.rate) || 1) / (Number(eur.rate) || 1); return r > 0 ? r : 1; };
+  function allEntries() {
+    const bills = billListRows().map(b => ({ ...b, periods: BILL_PER_MONTH[b.frequency] ?? 0 }));
+    // O factură și o regulă cu același nume sunt aceeași recurență: rândul din Facturi rămâne cel care se vede.
+    const taken = new Set(bills.map(b => normName(b.name)));
+    const rules = (data.rules || []).map(r => ({
+      key: 'rule:' + r.id, ruleId: r.id, billId: '', name: r.name || '',
+      date: r.status === 'active' ? (pendingItems().filter(i => i.ruleId === r.id).map(i => i.date).sort()[0] || nextOcc(r) || '') : '',
+      amount: r.amount, currency: r.currency, type: r.type, category: r.category || '',
+      account: r.account, toAccount: r.toAccount || '', every: every(r), periods: rulePerMonth(r),
+      method: ruleMethodKind(r.id, r.type), status: r.status
+    })).filter(r => !taken.has(normName(r.name)));
+    return [...bills, ...rules];
+  }
+  // Totalul pe lună, în euro, aproximativ. Investițiile, transferurile și împrumuturile mută bani între conturi:
+  // se numără separat, niciodată la cheltuieli.
+  function monthlyTotals(entries) {
+    let out = 0, moved = 0, nOut = 0, nMoved = 0, unknown = 0; const used = new Set();
+    entries.forEach(e => {
+      const a = Number(e.amount) || 0;
+      if (!(a > 0)) { unknown++; return; }
+      if (!(e.periods > 0)) return;
+      const cur = String(e.currency || 'EUR').toUpperCase();
+      if (e.type === 'venit') return;
+      const v = a * e.periods * eurRate(cur);
+      if (cur !== 'EUR') used.add(cur);
+      if (e.type === 'investitie' || e.type === 'transfer' || e.type === 'imprumut') { moved += v; nMoved++; }
+      else { out += v; nOut++; }
+    });
+    return { out, moved, nOut, nMoved, unknown, used: [...used] };
+  }
+  function recRow(e) {
+    const hasCat = Boolean(catEntity(e.category));
+    const acc = e.account ? accountName(e.account) + (e.toAccount ? ' → ' + accountName(e.toAccount) : '') : (e.toAccount ? '→ ' + accountName(e.toAccount) : '');
+    const meta = [hasCat ? (typeLabel[e.type] || e.type || '') : '', acc, e.every].filter(Boolean).join(' · ');
+    const amount = Number(e.amount) > 0 ? esc(money(e.amount, e.currency)) : '<span class="mb-unk">sumă de confirmat</span>';
+    const opener = e.billId ? `data-mb-open="${esc(e.billId)}"` : `data-rr-open="${esc(e.ruleId)}"`;
+    const badge = e.billId ? '' : e.status === 'active' ? '' : `<span class="badge">${e.status === 'paused' ? 'În pauză' : esc(e.status)}</span>`;
+    return `<li class="rec-row"${e.billId ? ` data-mb-entry="${esc(e.billId)}"` : ''}>` +
+      `<div class="rec-top"><button type="button" class="rec-name" ${opener}>${esc(e.name)}</button><span class="rec-amt">${amount}</span></div>` +
+      `<div class="rec-mid">${methodChip(e.method)}${catChip(e.category, e.type)}${badge}</div>` +
+      (meta ? `<div class="rec-meta">${esc(meta)}</div>` : '') + `</li>`;
+  }
+  function allList() {
+    const entries = allEntries();
+    if (!entries.length) return '<section class="card"><h2 class="card-title">Nicio recurență adăugată</h2><p>Adaugă o recurență ca să primești carduri de verificat la scadență.</p></section>';
+    const t = monthlyTotals(entries);
+    const cmp = (a, b) => (a.date || '9999').localeCompare(b.date || '9999') || a.name.localeCompare(b.name, 'ro');
+    const dated = entries.filter(e => e.date).sort(cmp);
+    const undated = entries.filter(e => !e.date).sort(cmp);
+    const groups = [];
+    dated.forEach(e => { let g = groups[groups.length - 1]; if (!g || g.date !== e.date) groups.push(g = { date: e.date, items: [] }); g.items.push(e); });
+    const head = (label, n) => `<h3 class="rec-day">${esc(label)} <span class="mb-count">${n}</span></h3>`;
+    const groupsHtml = groups.map(g => head((g.date === data.today ? 'Azi · ' : '') + fmtDate(g.date), g.items.length) + `<ul class="rec-list">${g.items.map(recRow).join('')}</ul>`).join('');
+    const undatedHtml = undated.length ? head('În pauză / fără scadență', undated.length) + `<ul class="rec-list">${undated.map(recRow).join('')}</ul>` : '';
+    const rateTxt = t.used.length ? 'Curs ' + t.used.map(c => `1 € = ${(1 / eurRate(c)).toLocaleString('ro-RO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${c}`).join(', ') + ' (Valute & Cursuri).' : '';
+    const total = `<div class="rr-total">` +
+      `<div class="rr-total-row"><span>Iese din conturi</span><strong>≈ ${esc(money(t.out, 'EUR'))}</strong><em>pe lună</em></div>` +
+      `<div class="rr-total-row"><span>Se mută între conturi</span><strong>≈ ${esc(money(t.moved, 'EUR'))}</strong><em>pe lună</em></div>` +
+      `<p class="card-sub">Aproximare pe lună: sumele săptămânale și cele anuale sunt împărțite pe lună. Investițiile și transferurile mută bani între conturi, nu sunt cheltuieli.${t.unknown ? ` ${t.unknown} ${t.unknown === 1 ? 'recurență fără sumă nu intră' : 'recurențe fără sumă nu intră'} în total.` : ''}${rateTxt ? ' ' + rateTxt : ''}</p>` +
+      `</div>`;
+    return `<section class="card"><div class="card-header"><div><h2 class="card-title">Toate recurențele <span class="mb-count">${entries.length}</span></h2><div class="card-sub">Facturi, investiții, transferuri și venituri, fiecare o singură dată, după următoarea scadență. Facturile manuale rămân în Google Tasks. Înregistrarea în evidență nu confirmă plata sau debitarea bancară.</div></div></div>` +
+      (groupsHtml || '<p class="card-sub">Nicio scadență viitoare.</p>') + undatedHtml + total + `</section>`;
   }
   function detail(r) {
     return `<section class="card"><div class="rr-rule-head"><h2 class="card-title">${esc(r.name)}</h2><button class="btn btn-secondary" id="rr-back">Înapoi</button></div><div class="rr-facts"><div><span>Sumă sugerată</span><strong>${esc(money(r.amount,r.currency))}</strong></div><div><span>Tip</span><strong>${esc(typeLabel[r.type]||r.type)}</strong></div><div><span>Cont</span><strong>${esc(accountName(r.account))}${r.type==='transfer'?' → '+esc(accountName(r.toAccount)):''}</strong></div><div><span>Repetare</span><strong>${esc(every(r))}</strong></div><div><span>Următoarea</span><strong>${esc(fmtDate(nextOcc(r)))}</strong></div></div>${r.note?`<p style="white-space:pre-wrap">${esc(r.note)}</p>`:''}${r.readinessError?`<p class="card-sub">${esc(r.readinessError)}</p>`:''}<div class="btn-row">${r.status==='active'?`<button class="btn btn-primary" data-rr-early="${esc(r.id)}" ${busy?'disabled':''}>Introdu acum</button>`:''}<button class="btn btn-secondary" data-rr-edit="${esc(r.id)}">Modifică</button><button class="btn btn-secondary" id="rr-toggle" ${busy?'disabled':''}>${busy?'Se salvează…':(r.status==='active'?'Pune în pauză':'Reia')}</button><button class="btn btn-danger" id="rr-delete" ${busy?'disabled':''}>🗑️ Șterge recurența</button></div>${busy?'<p class="card-sub" role="status">Se salvează… aștept confirmarea serverului.</p>':''}</section>`;
@@ -194,7 +252,7 @@ export function createRecurrenceView({ context, refresh, notify }) {
     // Recurențele închise de o plată existentă rămân vizibile, cu trimitere la rând: nu dispar în tăcere.
     const closedReview=(data.review||[]).filter(i=>!done.has(i.key)&&(st.get(i.key)||{}).status==='recorded');
     const closedHtml=closedReview.length?`<details class="mb-more" data-rr-closed="1"><summary>Recurențe închise pentru că plata e deja în registru (${closedReview.length})</summary><p class="card-sub">Cardul nu mai cere nimic; recurența rămâne activă, cu aceeași scadență.</p><div class="rr-list">${closedReview.map(i=>closedCard(i,st.get(i.key))).join('')}</div></details>`:'';
-    return header()+errorHtml+agenda+closedHtml+pushSection()+rulesList();
+    return header()+errorHtml+agenda+closedHtml+allList()+pushSection();
   }
 
   async function post(key) {
