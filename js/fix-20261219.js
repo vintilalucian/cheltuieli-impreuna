@@ -200,3 +200,22 @@ function installAccountDelete() {
 resolveStaleConflicts();
 store.subscribe(() => resolveStaleConflicts());
 installAccountDelete();
+
+/* Config pentru notificarea de seară: service worker-ul are nevoie de URL-ul aplicației și de
+   cheia de acces ca să ceară scadențele zilei când primește push-ul. Fără ele, textul rămâne generic. */
+function sendPushConfig() {
+  if (!("serviceWorker" in navigator)) return;
+  let state = null;
+  try { state = JSON.parse(localStorage.getItem("buget_familie_state_v4") || "null"); } catch (e) { return; }
+  const c = state && state.connection;
+  if (!c || !c.webAppUrl || !c.pin) return;
+  navigator.serviceWorker.ready.then((reg) => {
+    const target = reg.active || navigator.serviceWorker.controller;
+    if (target) target.postMessage({ type: "BF_PUSH_CONFIG", webAppUrl: c.webAppUrl, pin: c.pin });
+  }).catch(() => {});
+}
+let pushCfgTimer = null;
+function schedulePushConfig() { clearTimeout(pushCfgTimer); pushCfgTimer = setTimeout(sendPushConfig, 1500); }
+window.addEventListener("load", schedulePushConfig);
+store.subscribe(schedulePushConfig);
+if (navigator.serviceWorker) navigator.serviceWorker.addEventListener("controllerchange", schedulePushConfig);
