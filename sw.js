@@ -1,4 +1,4 @@
-const BUILD_ID = "2026-12-26.2"; // bump on every release (release script/test replaces this)
+const BUILD_ID = "2026-12-27.1"; // bump on every release (release script/test replaces this)
 const CACHE_NAME = "buget-familie-" + BUILD_ID;
 const ASSETS = [
   "./", "./index.html", "./manifest.json", "./icons/icon.svg", "./css/styles.css",
@@ -26,6 +26,9 @@ self.addEventListener("install", (event) => {
 
 self.addEventListener("message", (event) => {
   if (event.data && event.data.type === "SKIP_WAITING") self.skipWaiting();
+  if (event.data && event.data.type === "BF_PUSH_CONFIG" && event.data.webAppUrl && event.data.pin) {
+    cfgSet({ webAppUrl: event.data.webAppUrl, pin: event.data.pin });
+  }
 });
 
 self.addEventListener("activate", (event) => {
@@ -48,11 +51,66 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
-// Closed-app reminder. The relay sends an empty push, so the text is fixed and carries no financial data.
+// ---- Config pentru digestul de seară, trimis de aplicație după conectare ----
+const CFG_DB = "bf-push", CFG_STORE = "cfg", CFG_KEY = "conn";
+
+function cfgDb() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open(CFG_DB, 1);
+    r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains(CFG_STORE)) r.result.createObjectStore(CFG_STORE); };
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+function cfgGet() {
+  return cfgDb().then((db) => new Promise((res) => {
+    const g = db.transaction(CFG_STORE, "readonly").objectStore(CFG_STORE).get(CFG_KEY);
+    g.onsuccess = () => res(g.result || null); g.onerror = () => res(null);
+  })).catch(() => null);
+}
+function cfgSet(v) {
+  return cfgDb().then((db) => new Promise((res) => {
+    const t = db.transaction(CFG_STORE, "readwrite");
+    t.objectStore(CFG_STORE).put(v, CFG_KEY);
+    t.oncomplete = () => res(true); t.onerror = () => res(false);
+  })).catch(() => false);
+}
+// Doar numele și categoria. Fără sume: notificarea se vede pe ecranul de blocare (decizie 27 dec 2026).
+function digestBody(d) {
+  return (d.items || []).map((i) => {
+    const parts = [];
+    if (i.name) parts.push(i.name);
+    if (i.label) parts.push(String(i.label).split(" (")[0]);
+    return parts.join(" · ");
+  }).join("\n");
+}
+function fetchDigest() {
+  return Promise.race([
+    cfgGet().then((cfg) => {
+      if (!cfg || !cfg.webAppUrl || !cfg.pin) return null;
+      return fetch(cfg.webAppUrl, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({ action: "pushDigest", pin: cfg.pin })
+      }).then((r) => r.json()).then((j) => (j && j.ok && j.digest && j.digest.count > 0) ? j.digest : null);
+    }),
+    new Promise((res) => setTimeout(() => res(null), 6000))
+  ]).catch(() => null);
+}
+
+// Closed-app reminder. The relay sends an empty push; the text is composed here from the day's due recurrences.
 self.addEventListener("push", (event) => {
-  event.waitUntil(self.registration.showNotification("Cheltuieli Împreună", {
-    body: "Ai scadențe recurente de verificat.", tag: "rr-due", icon: "./icons/icon.svg", badge: "./icons/icon.svg", data: { url: "./?view=recurrences" }
-  }));
+  event.waitUntil((async () => {
+    let title = "Cheltuieli Împreună", body = "Ai scadențe recurente de verificat.";
+    try {
+      const d = await fetchDigest();
+      if (d) { title = d.title || title; body = digestBody(d) || body; }
+    } catch (e) {}
+    await self.registration.showNotification(title, {
+      body, tag: "rr-due", icon: "./icons/icon.svg", badge: "./icons/icon.svg",
+      data: { url: "./?view=recurrences" }
+    });
+  })());
 });
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
