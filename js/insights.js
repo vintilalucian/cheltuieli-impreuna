@@ -85,11 +85,25 @@ export function computeMonthlyAnalytics(store, year, month, scope = "all", perio
     const val = type === "venit" ? -(Number(e.baseAmount) || 0) : (Number(e.baseAmount) || 0);
     if (val === 0) return;
 
-    const cat = store.getCategory(e.category);
-    const cur = catMap.get(cat.id) || { ...cat, total: 0, count: 0 };
+    // Grupăm pe valoarea brută din rând, nu pe id-ul rezolvat: altfel categorii vechi/necunoscute
+    // (ex. "imbracaminte" din import) se contopesc sub "Altele" și drill-through-ul arată altceva.
+    const rawId = String(e.category || "").trim();
+    const known = (store.state.categories || []).find((c) => c.id === rawId || c.name === rawId);
+    const key = rawId || "fara-categorie";
+    const cur = catMap.get(key) || {
+      id: rawId,
+      name: known ? known.name : (rawId || "Fără categorie"),
+      emoji: known ? (known.emoji || known.icon) : "🏷️",
+      icon: known ? (known.icon || known.emoji) : "🏷️",
+      color: known ? known.color : "#8a8984",
+      budget: known ? known.budget : 0,
+      known: Boolean(known),
+      total: 0,
+      count: 0
+    };
     cur.total = round2(cur.total + val);
     cur.count += 1;
-    catMap.set(cat.id, cur);
+    catMap.set(key, cur);
   });
 
   const byCategory = Array.from(catMap.values())
@@ -407,7 +421,7 @@ function buildInsights(ctx) {
     list.push({
       type: "info",
       icon: top.emoji || top.icon,
-      drill: { kind: "category", index: top.id },
+      drill: { kind: "category", index: top.id, name: top.name },
       title: `Top categorie: ${top.name} (${Math.round(top.pct)}%)`,
       text: `${formatMoney(top.total, baseCur)} din ${top.count} ${top.count === 1 ? "tranzacție" : "tranzacții"}.`
     });
