@@ -216,7 +216,7 @@ export function computeMonthlyAnalytics(store, year, month, scope = "all", perio
   }
 
   const insights = buildInsights({
-    store, baseCur, transactions: allVisibleMonth, ledger, period: per,
+    store, baseCur, transactions: allVisibleMonth, ledger, period: per, year, month,
     total, prevTotal, diffPrev, diffPrevPct,
     monthlyBudget, budgetPct, projectedTotal, isCurrentMonth,
     byCategory, byCurrency, weekdayTotals, p1Shared, p2Shared
@@ -257,9 +257,44 @@ export function computeMonthlyAnalytics(store, year, month, scope = "all", perio
   };
 }
 
+const MONTHS_FULL_RO = ["ianuarie","februarie","martie","aprilie","mai","iunie","iulie","august","septembrie","octombrie","noiembrie","decembrie"];
+
+/** Exprimă perioada folosită la calcul, ca eticheta să nu contrazică cifra. */
+function periodPhrase(per, year, month) {
+  const mn = (d) => MONTHS_FULL_RO[d.getUTCMonth()];
+  if (!per || !per.from || !per.to) return `în ${MONTHS_FULL_RO[month]} ${year}`;
+  const f = new Date(per.from + "T12:00:00Z"), t = new Date(per.to + "T12:00:00Z");
+  const lastOfMonth = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate();
+  const sameMonth = f.getUTCMonth() === t.getUTCMonth() && f.getUTCFullYear() === t.getUTCFullYear() && f.getUTCDate() === 1 && t.getUTCDate() === lastOfMonth;
+  if (sameMonth) return `în ${mn(f)} ${f.getUTCFullYear()}`;
+  const sameYear = f.getUTCFullYear() === t.getUTCFullYear() && f.getUTCMonth() === 0 && f.getUTCDate() === 1 && t.getUTCMonth() === 11 && t.getUTCDate() === 31;
+  if (sameYear) return `în ${f.getUTCFullYear()}`;
+  if (per.key === "3m") return "în ultimele 3 luni";
+  if (per.key === "6m") return "în ultimele 6 luni";
+  return `în ${f.getUTCDate()} ${mn(f).slice(0, 3)}. – ${t.getUTCDate()} ${mn(t).slice(0, 3)}. ${t.getUTCFullYear()}`;
+}
+
+/** Perioada de comparație, spusă la fel de exact. */
+function comparePhrase(per, year, month) {
+  if (!per || !per.from || !per.to) {
+    const d = new Date(Date.UTC(year, month - 1, 1));
+    return `${MONTHS_FULL_RO[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+  }
+  const f = new Date(per.from + "T12:00:00Z"), t = new Date(per.to + "T12:00:00Z");
+  const lastOfMonth = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate();
+  const sameMonth = f.getUTCMonth() === t.getUTCMonth() && f.getUTCFullYear() === t.getUTCFullYear() && f.getUTCDate() === 1 && t.getUTCDate() === lastOfMonth;
+  if (sameMonth) {
+    const d = new Date(Date.UTC(f.getUTCFullYear(), f.getUTCMonth() - 1, 1));
+    return `${MONTHS_FULL_RO[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+  }
+  const sameYear = f.getUTCFullYear() === t.getUTCFullYear() && f.getUTCMonth() === 0 && f.getUTCDate() === 1 && t.getUTCMonth() === 11 && t.getUTCDate() === 31;
+  if (sameYear) return `anul ${f.getUTCFullYear() - 1}`;
+  return "perioada anterioară";
+}
+
 function buildInsights(ctx) {
   const {
-    store, baseCur, transactions, ledger, period: per, prevTotal, diffPrev, diffPrevPct,
+    store, baseCur, transactions, ledger, period: per, year, month, prevTotal, diffPrev, diffPrevPct,
     monthlyBudget, budgetPct, projectedTotal, isCurrentMonth,
     byCategory, byCurrency, weekdayTotals, p1Shared, p2Shared
   } = ctx;
@@ -322,7 +357,7 @@ function buildInsights(ctx) {
       type: "positive",
       icon: "📈",
       drill: { kind: "type", index: "investitie" },
-      title: `Investiții ${per ? "în perioada aleasă" : "în această lună"}: ${formatMoney(ledger.investitiiVolum, baseCur)}`,
+      title: `Investiții ${periodPhrase(per, year, month)}: ${formatMoney(ledger.investitiiVolum, baseCur)}`,
       text: "Investițiile sunt urmărite separat și nu umflă totalul cheltuielilor."
     });
   }
@@ -333,16 +368,16 @@ function buildInsights(ctx) {
         type: "warning",
         icon: "📈",
         drill: { kind: "type", index: "cheltuiala" },
-        title: `Cheltuieli cu ${diffPrevPct}% mai mari față de ${per ? "perioada anterioară" : "luna trecută"}`,
-        text: `Cu ${formatMoney(diffPrev, baseCur)} mai mult comparativ cu luna anterioară (${formatMoney(prevTotal, baseCur)}).`
+        title: `Cheltuieli cu ${diffPrevPct}% mai mari față de ${comparePhrase(per, year, month)}`,
+        text: `Cu ${formatMoney(diffPrev, baseCur)} mai mult decât ${comparePhrase(per, year, month)} (${formatMoney(prevTotal, baseCur)}).`
       });
     } else if (diffPrevPct < -5) {
       list.push({
         type: "positive",
         icon: "🎉",
         drill: { kind: "type", index: "cheltuiala" },
-        title: `Economie de ${Math.abs(diffPrevPct)}% față de ${per ? "perioada anterioară" : "luna trecută"}`,
-        text: `Sunteți cu ${formatMoney(Math.abs(diffPrev), baseCur)} sub nivelul lunii anterioare.`
+        title: `Economie de ${Math.abs(diffPrevPct)}% față de ${comparePhrase(per, year, month)}`,
+        text: `Sunteți cu ${formatMoney(Math.abs(diffPrev), baseCur)} sub ${comparePhrase(per, year, month)}.`
       });
     }
   }
