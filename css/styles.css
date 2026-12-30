@@ -610,6 +610,19 @@ button, input, select, textarea {
 .insight-item.warning { border-left-color: var(--warning); background: var(--warning-soft); }
 .insight-item.danger { border-left-color: var(--danger); background: var(--danger-soft); }
 
+/* Card de insight care duce la rândurile din spatele cifrei. */
+.insight-item.tappable { position: relative; padding-right: 30px; }
+.insight-item.tappable::after {
+  content: "›";
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 22px;
+  line-height: 1;
+  color: var(--text-muted);
+}
+
 .insight-icon {
   font-size: 1.25rem;
   line-height: 1;
@@ -653,6 +666,27 @@ button, input, select, textarea {
 
 .tx-item:active {
   transform: scale(0.99);
+}
+
+/* Rând semnalat de auditul de date: margine roșie + motivul scris pe rând. */
+.tx-item.tx-flagged {
+  border-left: 3px solid var(--danger);
+}
+
+.tx-audit.tx-note-warn {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.tx-audit {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
 .tx-icon {
