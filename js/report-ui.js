@@ -10,7 +10,14 @@ export function detailAmount(tx, base, demo = false) {
 }
 export function filteredSummary(rows, base, demo = false) {
   const ledger = computeLedgerSummary(rows, {baseCurrency: demo ? null : base});
-  return `<div class="report-filter-total" role="status"><strong>${rows.length} înregistrări în filtru</strong><span>Cheltuieli nete: ${formatMoney(ledger.cheltuieliNete,base)}</span><span>Venituri: ${formatMoney(ledger.venituri,base)}</span><span>Balanță netă: ${formatMoney(ledger.balantaNeta,base)}</span>${ledger.approximateRows.length ? `<small>${ledger.approximateRows.length} echivalent(e) aproximativ(e), din curs introdus manual, incluse în totaluri.</small>` : ''}${ledger.exceptionRows.length ? `<small>${ledger.exceptionRows.length} fără echivalent ${esc(base)} verificat, excluse din totaluri.</small>` : ''}<small>Transferurile, investițiile și ajustările nu intră în cheltuieli sau venituri.</small></div>`;
+  // O listă care conține doar transferuri / investiții / ajustări n-are cheltuieli sau venituri:
+  // acolo cifra utilă e cât bani s-au mișcat, nu o balanță de 0.
+  const noSpending = ledger.cheltuieliBrute === 0 && ledger.venituri === 0 && ledger.rambursariComerciant === 0;
+  const moved = Math.round((ledger.transferuriVolum + ledger.investitiiVolum) * 100) / 100;
+  const headline = noSpending
+    ? `<span>Bani mișcați: ${formatMoney(moved, base)}</span>${ledger.transferuriVolum > 0 ? `<span>Transferuri: ${formatMoney(ledger.transferuriVolum, base)}</span>` : ""}${ledger.investitiiVolum > 0 ? `<span>Investiții: ${formatMoney(ledger.investitiiVolum, base)}</span>` : ""}${ledger.ajustariCount > 0 ? `<span>Ajustări: ${ledger.ajustariCount}</span>` : ""}`
+    : `<span>Cheltuieli nete: ${formatMoney(ledger.cheltuieliNete,base)}</span><span>Venituri: ${formatMoney(ledger.venituri,base)}</span><span>Balanță netă: ${formatMoney(ledger.balantaNeta,base)}</span>`;
+  return `<div class="report-filter-total" role="status"><strong>${rows.length} înregistrări în filtru</strong>${headline}${ledger.approximateRows.length ? `<small>${ledger.approximateRows.length} echivalent(e) aproximativ(e), din curs introdus manual, incluse în totaluri.</small>` : ''}${ledger.exceptionRows.length ? `<small>${ledger.exceptionRows.length} fără echivalent ${esc(base)} verificat, excluse din totaluri.</small>` : ''}<small>Transferurile, investițiile și ajustările nu intră în cheltuieli sau venituri.</small></div>`;
 }
 export function reportView(key, chart, headers, rows, footer) {
   const table = modes.get(key) === 'table';

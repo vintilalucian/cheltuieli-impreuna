@@ -216,7 +216,7 @@ export function computeMonthlyAnalytics(store, year, month, scope = "all", perio
   }
 
   const insights = buildInsights({
-    store, baseCur, transactions: allVisibleMonth, ledger,
+    store, baseCur, transactions: allVisibleMonth, ledger, period: per,
     total, prevTotal, diffPrev, diffPrevPct,
     monthlyBudget, budgetPct, projectedTotal, isCurrentMonth,
     byCategory, byCurrency, weekdayTotals, p1Shared, p2Shared
@@ -259,7 +259,7 @@ export function computeMonthlyAnalytics(store, year, month, scope = "all", perio
 
 function buildInsights(ctx) {
   const {
-    store, baseCur, transactions, ledger, prevTotal, diffPrev, diffPrevPct,
+    store, baseCur, transactions, ledger, period: per, prevTotal, diffPrev, diffPrevPct,
     monthlyBudget, budgetPct, projectedTotal, isCurrentMonth,
     byCategory, byCurrency, weekdayTotals, p1Shared, p2Shared
   } = ctx;
@@ -276,17 +276,26 @@ function buildInsights(ctx) {
     return list;
   }
 
-  if (ledger.mismatchRows.length > 0 || ledger.invalidRows.length > 0) {
+  const auditWarn = Array.isArray(store.state.auditWarnings) ? store.state.auditWarnings.filter((w) => w && w.code) : [];
+  if (auditWarn.length > 0 || ledger.mismatchRows.length > 0 || ledger.invalidRows.length > 0) {
+    const flagged = auditWarn.length || ledger.mismatchRows.length + ledger.invalidRows.length;
     list.push({
       type: "danger",
       icon: "🔎",
+      drill: { kind: "audit" },
       title: "Verificare integritate date",
-      text: `${ledger.mismatchRows.length} rând(uri) cu discrepanță Sumă (bază) vs Sumă × Curs, ${ledger.invalidRows.length} rând(uri) invalide excluse din totaluri.`
+      text: `${flagged} rând(uri) semnalate în Sheet${auditWarn.length ? "" : ` (${ledger.mismatchRows.length} cu discrepanță Sumă (bază) vs Sumă × Curs, ${ledger.invalidRows.length} invalide excluse din totaluri)`}. Apasă pentru lista lor, cu motivul pe fiecare rând.`
     });
   }
 
   if ((ledger.approximateRows || []).length > 0) {
-    list.push({ type:"warning", icon:"≈", title:"Echivalente aproximative incluse", text:`${ledger.approximateRows.length} tranzacție(ii) folosesc cursul introdus manual. Echivalentele sunt incluse în totaluri, fără schimbarea valorilor salvate.` });
+    list.push({
+      type: "warning",
+      icon: "≈",
+      drill: { kind: "approx" },
+      title: "Echivalente aproximative incluse",
+      text: `${ledger.approximateRows.length} tranzacție(ii) folosesc cursul introdus manual. Echivalentele sunt incluse în totaluri, fără schimbarea valorilor salvate. Apasă pentru lista lor, cu cursul pe fiecare rând.`
+    });
   }
   if ((ledger.exceptionRows || []).length > 0) {
     list.push({
@@ -313,7 +322,7 @@ function buildInsights(ctx) {
       type: "positive",
       icon: "📈",
       drill: { kind: "type", index: "investitie" },
-      title: `Investiții în această lună: ${formatMoney(ledger.investitiiVolum, baseCur)}`,
+      title: `Investiții ${per ? "în perioada aleasă" : "în această lună"}: ${formatMoney(ledger.investitiiVolum, baseCur)}`,
       text: "Investițiile sunt urmărite separat și nu umflă totalul cheltuielilor."
     });
   }
@@ -324,7 +333,7 @@ function buildInsights(ctx) {
         type: "warning",
         icon: "📈",
         drill: { kind: "type", index: "cheltuiala" },
-        title: `Cheltuieli cu ${diffPrevPct}% mai mari față de luna trecută`,
+        title: `Cheltuieli cu ${diffPrevPct}% mai mari față de ${per ? "perioada anterioară" : "luna trecută"}`,
         text: `Cu ${formatMoney(diffPrev, baseCur)} mai mult comparativ cu luna anterioară (${formatMoney(prevTotal, baseCur)}).`
       });
     } else if (diffPrevPct < -5) {
@@ -332,7 +341,7 @@ function buildInsights(ctx) {
         type: "positive",
         icon: "🎉",
         drill: { kind: "type", index: "cheltuiala" },
-        title: `Economie de ${Math.abs(diffPrevPct)}% față de luna trecută`,
+        title: `Economie de ${Math.abs(diffPrevPct)}% față de ${per ? "perioada anterioară" : "luna trecută"}`,
         text: `Sunteți cu ${formatMoney(Math.abs(diffPrev), baseCur)} sub nivelul lunii anterioare.`
       });
     }
@@ -382,7 +391,7 @@ function buildInsights(ctx) {
         icon: "🤝",
         drill: { kind: "shared" },
         title: "Echilibru cheltuieli comune (50/50)",
-        text: `${p1Name}: ${formatMoney(p1Shared, baseCur)} vs ${p2Name}: ${formatMoney(p2Shared, baseCur)}. Compensare 50/50: ${payer} → ${receiver} (${formatMoney(diff, baseCur)}).`
+        text: `${p1Name}: ${formatMoney(p1Shared, baseCur)} vs ${p2Name}: ${formatMoney(p2Shared, baseCur)}. Compensare 50/50: ${payer} → ${receiver} (${formatMoney(diff, baseCur)}). Apasă pentru cheltuielile comune din care iese cifra.`
       });
     }
   }
