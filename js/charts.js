@@ -129,7 +129,7 @@ export function renderMonthlyTrendChart(trend6Months, budget, p1Name, p2Name, ba
       const labelY = Math.max(12, y2 - 6);
 
       return `
-        <g class="bar-group tappable" data-chart-month="${m.year}-${m.month}" role="button" aria-label="Luna ${m.label} ${m.year}">
+        <g class="bar-group tappable" data-chart-month="${m.year}-${String(m.month + 1).padStart(2, "0")}" role="button" aria-label="Luna ${m.label} ${m.year}">
           <rect x="${padL + idx * colW}" y="0" width="${colW}" height="${h}" fill="transparent"/>
           ${m.p1 > 0 ? `<rect x="${x}" y="${y1}" width="${barW}" height="${h1}" rx="4" fill="#3b82f6"><title>${p1Name}: ${formatMoney(m.p1, baseCur)}</title></rect>` : ""}
           ${m.p2 > 0 ? `<rect x="${x}" y="${y2}" width="${barW}" height="${h2}" rx="4" fill="#ec4899"><title>${p2Name}: ${formatMoney(m.p2, baseCur)}</title></rect>` : ""}
@@ -162,7 +162,7 @@ export function renderMonthlyTrendChart(trend6Months, budget, p1Name, p2Name, ba
       </div>
     </div>
   `;
-  return reportView('monthly',chart,['Lună',p1Name,...(p2Name?[p2Name]:[]),'Total brut'],trend6Months.map(m=>({attr:`data-chart-month="${m.year}-${m.month}" class="tappable" role="button" tabindex="0"`,cells:[m.label+' '+m.year,formatMoney(m.p1,baseCur),...(p2Name?[formatMoney(m.p2,baseCur)]:[]),formatMoney(m.total,baseCur)]})),['Total 6 luni',formatMoney(trend6Months.reduce((s,m)=>s+m.total,0),baseCur)]);
+  return reportView('monthly',chart,['Lună',p1Name,...(p2Name?[p2Name]:[]),'Total brut'],trend6Months.map(m=>({attr:`data-chart-month="${m.year}-${String(m.month + 1).padStart(2, "0")}" class="tappable" role="button" tabindex="0"`,cells:[m.label+' '+m.year,formatMoney(m.p1,baseCur),...(p2Name?[formatMoney(m.p2,baseCur)]:[]),formatMoney(m.total,baseCur)]})),['Total 6 luni',formatMoney(trend6Months.reduce((s,m)=>s+m.total,0),baseCur)]);
 }
 
 /**
@@ -178,6 +178,11 @@ export function renderDailyBarsChart(dailyTotals, baseCur) {
   const step = w / dailyTotals.length;
   const barW = Math.max(6, step * 0.62);
 
+  // Luna din serie are cheia reală (YYYY-MM), ziua are numărul zilei. Clicul primește datumul apăsat, nu poziția din serie.
+  const linkAttrs = (d) => d.key
+    ? `data-chart-month="${escapeHtml(String(d.key))}" role="button" aria-label="Luna ${escapeHtml(String(d.label || ""))} ${escapeHtml(String(d.key).slice(0, 4))}"`
+    : `data-chart-day="${d.day}" role="button" aria-label="${d.label ? escapeHtml(String(d.label)) : "Ziua " + d.day}"`;
+  const isMonthly = dailyTotals.some((d) => d.key);
   const bars = dailyTotals
     .map((d, i) => {
       const bh = d.total > 0 ? Math.max(4, (d.total / maxVal) * chartH) : 2;
@@ -185,7 +190,7 @@ export function renderDailyBarsChart(dailyTotals, baseCur) {
       const y = padT + chartH - bh;
       const showTick = d.label ? true : (d.day === 1 || d.day % 5 === 0 || d.day === dailyTotals.length);
       return `
-        <g class="tappable" data-chart-day="${d.day}" role="button" aria-label="${d.label ? d.label : "Ziua " + d.day}">
+        <g class="tappable" ${linkAttrs(d)}>
           <rect x="${i * step}" y="0" width="${step}" height="${h}" fill="transparent"/>
           <rect x="${x}" y="${y}" width="${barW}" height="${bh}" rx="3" fill="${d.total > 0 ? "var(--primary)" : "var(--border)"}" opacity="${d.total > 0 ? 0.9 : 0.35}">
             <title>${d.label ? d.label : "Ziua " + d.day}: ${formatMoney(d.total, baseCur)}</title>
@@ -201,7 +206,7 @@ export function renderDailyBarsChart(dailyTotals, baseCur) {
       ${bars}
     </svg>
   `;
-  return reportView('daily',chart,['Zi','Cheltuieli brute'],dailyTotals.map(d=>({attr:`data-chart-day="${d.day}" class="tappable" role="button" tabindex="0"`,cells:[d.day,formatMoney(d.total,baseCur)]})),['Total brut lunar',formatMoney(dailyTotals.reduce((s,d)=>s+d.total,0),baseCur)]);
+  return reportView('daily',chart,[isMonthly ? 'Lună' : 'Zi','Cheltuieli brute'],dailyTotals.map(d=>({attr: d.key ? `data-chart-month="${escapeHtml(String(d.key))}" class="tappable" role="button" tabindex="0"` : `data-chart-day="${d.day}" class="tappable" role="button" tabindex="0"`,cells:[d.key ? d.label + ' ' + d.key.slice(0,4) : d.day,formatMoney(d.total,baseCur)]})),['Total brut lunar',formatMoney(dailyTotals.reduce((s,d)=>s+d.total,0),baseCur)]);
 }
 
 /**
