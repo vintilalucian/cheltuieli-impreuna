@@ -134,6 +134,18 @@ export async function pushBulkImport(webAppUrl, pin, expenses) {
   return postToScript(webAppUrl, { action: "bulkImport", pin, expenses });
 }
 
+/** Recunoaștere de audit: un rând semnalat nu mai e raportat după ce cineva notează motivul. */
+export async function acknowledgeAudit(webAppUrl, pin, ack) {
+  const body = {
+    action: "acknowledgeAudit",
+    pin,
+    id: String((ack && ack.id) || ""),
+    kind: String((ack && ack.kind) || ""),
+    reason: String((ack && ack.reason) || "")
+  };
+  return postToScript(webAppUrl, body);
+}
+
 export async function pushAccounts(webAppUrl, pin, accounts, expectedVersion) {
   return postToScript(webAppUrl, { action: "saveAccounts", pin, accounts, expectedVersion });
 }

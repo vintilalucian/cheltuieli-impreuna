@@ -75,6 +75,7 @@ function createInitialState() {
       tableVersions: { ...defaultTableVersions(), ...(saved.tableVersions || {}) },
       expenses: Array.isArray(saved.expenses) ? saved.expenses : [],
       auditWarnings: Array.isArray(saved.auditWarnings) ? saved.auditWarnings : [],
+      auditAcks: Array.isArray(saved.auditAcks) ? saved.auditAcks : [],
       pendingQueue: Array.isArray(saved.pendingQueue) ? saved.pendingQueue : [],
       failedQueue: Array.isArray(saved.failedQueue) ? saved.failedQueue : [],
       isDemoMode: saved.isDemoMode ?? false,
@@ -101,6 +102,7 @@ function createInitialState() {
     tableVersions: defaultTableVersions(),
     expenses: createDemoExpenses(),
     auditWarnings: [],
+    auditAcks: [],
     pendingQueue: [],
     failedQueue: [],
     isDemoMode: true,
@@ -181,6 +183,7 @@ export class Store {
       tableVersions: this.state.tableVersions,
       expenses: this.state.expenses,
       auditWarnings: this.state.auditWarnings,
+      auditAcks: this.state.auditAcks,
       pendingQueue: this.state.pendingQueue,
       failedQueue: this.state.failedQueue,
       isDemoMode: this.state.isDemoMode
@@ -511,6 +514,36 @@ export class Store {
     this.commitFinancialLocal(transfer, this.isConnected() ? { type: "addTransfer", transfer } : null);
     await this.finishFinancialSave(background);
     return transfer;
+  }
+
+  /**
+   * Marchează un rând semnalat în audit ca verificat: se scrie în tab-ul Audit (id, tip, motiv, dată, autor)
+   * și rândul nu mai e raportat, nici aici, nici pe server, nici pentru celălalt partener.
+   */
+  async acknowledgeAudit(id, kinds, reason) {
+    const rid = String(id || "").trim();
+    const list = (Array.isArray(kinds) ? kinds : [kinds]).map((k) => String(k || "").trim()).filter(Boolean);
+    const why = String(reason || "").trim();
+    if (!rid || !list.length) throw new Error("Rândul sau tipul verificării lipsește.");
+    if (why.length < 3) throw new Error("Scrie motivul verificării (cel puțin 3 caractere).");
+    const me = this.getActiveEmail();
+    const now = new Date().toISOString();
+    const added = [];
+    list.forEach((kind) => {
+      if ((this.state.auditAcks || []).some((a) => a && String(a.id) === rid && String(a.kind) === kind)) return;
+      added.push({ id: rid, kind, reason: why, date: now, author: me });
+    });
+    if (added.length) {
+      this.state.auditAcks = [...(this.state.auditAcks || []), ...added];
+      this.persist(true);
+      this.emit();
+    }
+    if (this.isConnected()) {
+      const { webAppUrl, pin } = this.state.connection;
+      for (const ack of added) await api.acknowledgeAudit(webAppUrl, pin, ack);
+      await this.sync();
+    }
+    return added;
   }
 
   async updateExpense(id, updates, expectedVersion = null, { background = false } = {}) {
@@ -935,6 +968,7 @@ export class Store {
       }
 
       this.state.auditWarnings = Array.isArray(data.auditWarnings) ? data.auditWarnings : [];
+      if (Array.isArray(data.auditAcks)) this.state.auditAcks = data.auditAcks;
       this.state.connection.sheetName = data.sheetName || this.state.connection.sheetName;
       this.state.connection.sheetUrl = data.sheetUrl || this.state.connection.sheetUrl || "";
       this.state.connection.lastSyncedAt = data.syncedAt || data.serverTime || new Date().toISOString();
