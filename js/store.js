@@ -336,6 +336,17 @@ export class Store {
     return round2(val * rate);
   }
 
+  /**
+   * Opțiunile pentru validarea la scriere: tabelul de valute, ca un curs inversat să fie refuzat
+   * înainte să ajungă în foaie (vezi checkRateAgainstTable din ledger.js).
+   */
+  rateGuard() {
+    return {
+      currencies: this.state.currencies || [],
+      baseCurrency: this.state.settings.baseCurrency || "RON"
+    };
+  }
+
   getVisibleExpenses({ year = null, month = null, scope = null } = {}) {
     const activeScope = scope ?? this.state.scope;
 
@@ -450,7 +461,7 @@ export class Store {
       pendingSync: this.isConnected()
     };
 
-    const check = validateTransaction(tx);
+    const check = validateTransaction(tx, this.rateGuard());
     if (!check.valid) {
       throw new Error(check.errors.join(" "));
     }
@@ -487,6 +498,10 @@ export class Store {
       own: true,
       pendingSync: this.isConnected()
     };
+
+    // Un transfer e locul unde un curs scris invers costă cel mai mult (un rând RON pe un cont EUR).
+    const rateErrors = validateTransaction(transfer, this.rateGuard()).errors.filter((e) => e.startsWith("INVALID_RATE"));
+    if (rateErrors.length) throw new Error(rateErrors.join(" "));
 
     this.commitFinancialLocal(transfer, this.isConnected() ? { type: "addTransfer", transfer } : null);
     await this.finishFinancialSave(background);
@@ -529,7 +544,7 @@ export class Store {
       pendingSync: this.isConnected()
     };
 
-    const check = validateTransaction(updated);
+    const check = validateTransaction(updated, this.rateGuard());
     if (!check.valid) {
       throw new Error(check.errors.join(" "));
     }
