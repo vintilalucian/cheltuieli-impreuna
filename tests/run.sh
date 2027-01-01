@@ -4,6 +4,8 @@ set -e
 cd "$(dirname "$0")"
 cp ../js/recurrence-match.js ./recurrence-match.mjs
 cp ../js/transaction-order.js ./transaction-order.mjs
+cp ../js/duplicate-guard.js ./duplicate-guard.mjs
+sed "s#from \"./ledger.js\"#from \"./ledger.mjs\"#" ../js/duplicate-guard.js > ./duplicate-guard.mjs
 cp ../js/defaults.js ./defaults.mjs
 sed 's#from "./defaults.js"#from "./defaults.mjs"#' ../js/ledger.js > ./ledger.mjs
 node recurrence-match.test.mjs
@@ -13,4 +15,5 @@ node rate-guard.test.mjs
 node account-balance-form.test.mjs
 node audit-ack.test.mjs
 node pending-adjustment.test.mjs
-rm -f ./recurrence-match.mjs ./transaction-order.mjs ./ledger.mjs ./defaults.mjs
+node duplicate-guard.test.mjs
+rm -f ./duplicate-guard.mjs ./recurrence-match.mjs ./transaction-order.mjs ./ledger.mjs ./defaults.mjs
