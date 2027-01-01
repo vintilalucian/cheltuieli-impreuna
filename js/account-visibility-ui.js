@@ -59,7 +59,26 @@ async function removeAccountForever(acc) {
   toast(`Cont șters definitiv: ${acc.name}.`);
 }
 
+const STYLE_ID = "hid-accounts-style";
+function ensureStyles() {
+  if (document.getElementById(STYLE_ID)) return;
+  const style = document.createElement("style");
+  style.id = STYLE_ID;
+  style.textContent = `
+    .hid-card{display:flex;flex-direction:column;gap:10px;width:100%;min-width:0;box-sizing:border-box;
+      padding:12px 14px;border:1px solid rgba(255,255,255,.08);border-radius:12px;background:rgba(255,255,255,.02)}
+    .hid-main{min-width:0;display:flex;flex-direction:column;gap:4px}
+    .hid-name{font-weight:700;line-height:1.3;overflow-wrap:anywhere;word-break:break-word}
+    .hid-meta{font-size:.82rem;line-height:1.35;opacity:.75;overflow-wrap:anywhere;word-break:break-word}
+    .hid-actions{display:flex;flex-wrap:wrap;gap:8px;min-width:0}
+    .hid-actions .btn{flex:0 1 auto;min-width:0;white-space:nowrap;max-width:100%}
+    @media (max-width:520px){.hid-actions{flex-direction:column}.hid-actions .btn{width:100%;white-space:normal}}
+  `;
+  document.head.append(style);
+}
+
 function renderHiddenList(container, revealed, refresh) {
+  ensureStyles();
   const list = hiddenAccounts(store.state.accounts || []);
   const balances = balancesById();
   container.innerHTML = "";
@@ -74,20 +93,22 @@ function renderHiddenList(container, revealed, refresh) {
   list.forEach((acc) => {
     const bal = balances[acc.id];
     const card = document.createElement("div");
-    card.className = "mini-card account-card";
+    card.className = "hid-card";
     card.setAttribute("data-hidden-account", acc.id);
-    const left = document.createElement("div");
-    left.className = "mini-left";
+
+    const main = document.createElement("div");
+    main.className = "hid-main";
     const name = document.createElement("div");
-    name.style.fontWeight = "700";
+    name.className = "hid-name";
     name.textContent = `${acc.name} (Ascuns)`;
     const sub = document.createElement("div");
-    sub.className = "card-sub";
-    sub.textContent = `${acc.type || "cont"} • ${bal && bal.balanceKnown !== false ? money(bal ? bal.balance : 0, acc.currency) : "sold necunoscut"}`;
-    left.append(name, sub);
+    sub.className = "hid-meta";
+    const balText = bal && bal.balanceKnown !== false ? money(bal ? bal.balance : 0, acc.currency) : "sold necunoscut";
+    sub.textContent = `${acc.type || "cont"} • ${balText}`;
+    main.append(name, sub);
+
     const actions = document.createElement("div");
-    actions.style.display = "flex";
-    actions.style.gap = "8px";
+    actions.className = "hid-actions";
     const show = document.createElement("button");
     show.type = "button";
     show.className = "btn btn-secondary";
@@ -110,7 +131,7 @@ function renderHiddenList(container, revealed, refresh) {
       try { await removeAccountForever(acc); refresh(); } catch (e) { del.disabled = false; toast("Ștergerea nu a reușit: " + (e.message || e), 6000); }
     });
     actions.append(show, del);
-    card.append(left, actions);
+    card.append(main, actions);
     container.append(card);
   });
 }
