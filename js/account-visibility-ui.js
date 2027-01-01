@@ -119,15 +119,19 @@ export function installAccountVisibility() {
   if (!store || store.__accountVisibilityInstalled) return;
   store.__accountVisibilityInstalled = true;
   let revealed = false;
-  const root = document.getElementById("view-root");
-  if (!root) return;
 
-  const refresh = () => { const host = document.querySelector("[data-hidden-accounts]"); if (host) paint(host); };
+  const viewRoot = () => document.getElementById("view-root");
+
+  const refresh = () => {
+    const root = viewRoot();
+    const host = root && root.querySelector("[data-hidden-accounts]");
+    if (host) paint(host);
+  };
 
   const paint = (host) => {
     const list = hiddenAccounts(store.state.accounts || []);
     host.innerHTML = "";
-    if (!list.length) { host.removeAttribute("data-hidden-accounts"); return; }
+    if (!list.length) return;
     const card = document.createElement("section");
     card.className = "card";
     const btn = document.createElement("button");
@@ -142,12 +146,12 @@ export function installAccountVisibility() {
   };
 
   const mount = () => {
-    // Doar pe pagina „Conturi": are grupul de conturi cu data-open-account.
-    const isAccountsView = root.querySelector("[data-open-account]") || /Total conturi/.test(root.textContent || "");
+    const root = viewRoot();
+    if (!root) return;
+    const isAccountsView = Boolean(root.querySelector("[data-open-account]")) || /Total conturi/.test(root.textContent || "");
     const existing = root.querySelector("[data-hidden-accounts]");
     if (!isAccountsView) { if (existing) existing.remove(); return; }
-    // Deja montat: nu rescriem aici, ca observatorul să nu se auto-declanșeze la nesfârșit.
-    if (existing) return;
+    if (existing && existing.isConnected) return;
     const host = document.createElement("div");
     host.setAttribute("data-hidden-accounts", "1");
     root.append(host);
@@ -158,14 +162,14 @@ export function installAccountVisibility() {
   const scheduleMount = () => {
     if (scheduled) return;
     scheduled = true;
-    setTimeout(() => { scheduled = false; mount(); }, 30);
+    setTimeout(() => { scheduled = false; mount(); }, 150);
   };
 
-  new MutationObserver(scheduleMount).observe(root, { childList: true });
-  store.subscribe(() => {
-    const host = root.querySelector("[data-hidden-accounts]");
-    if (host) paint(host); else scheduleMount();
-  });
+  // Pagina poate fi re-randată (uneori chiar nodul #view-root e înlocuit), deci urmărim tot body-ul,
+  // cu o verificare periodică de siguranță, ca rândul să reapară după fiecare randare.
+  new MutationObserver(scheduleMount).observe(document.body, { childList: true, subtree: true });
+  setInterval(mount, 2000);
+  store.subscribe(() => setTimeout(() => { const root = viewRoot(); const host = root && root.querySelector("[data-hidden-accounts]"); if (host) paint(host); else scheduleMount(); }, 0));
   mount();
 }
 
