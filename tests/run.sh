@@ -11,4 +11,5 @@ node transaction-order.test.mjs
 node balance.test.mjs
 node rate-guard.test.mjs
 node account-balance-form.test.mjs
+node audit-ack.test.mjs
 rm -f ./recurrence-match.mjs ./transaction-order.mjs ./ledger.mjs ./defaults.mjs
