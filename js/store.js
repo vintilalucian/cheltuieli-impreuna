@@ -347,6 +347,11 @@ export class Store {
     };
   }
 
+  /** Există rânduri private ale celuilalt membru, pe care vederea mea nu le include? */
+  hasHiddenPartnerRows() {
+    return (this.state.expenses || []).some((e) => Boolean(e.isPrivate) && !this.isOwnRecord(e));
+  }
+
   getVisibleExpenses({ year = null, month = null, scope = null } = {}) {
     const activeScope = scope ?? this.state.scope;
 
