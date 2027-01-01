@@ -468,7 +468,9 @@ export function computeAccountBalances(accounts, transactions, currencies = [], 
   // A server snapshot includes private foreign movements without disclosing their rows.
   // Use it only for its authenticated viewer and the exact visible-row state it accompanied.
   const snapshotViewer = viewerEmail ? String(viewerEmail).trim().toLowerCase() : null;
-  if (!options.skipServerSnapshot && snapshotViewer) {
+  // Soldul de pe server are rost doar când vederea ascunde rânduri (mișcările private ale celuilalt).
+  // Când vede toate rândurile, soldul calculat local ESTE soldul: foaia e sursa de adevăr.
+  if (!options.skipServerSnapshot && snapshotViewer && options.preferLocalBalance !== true) {
     for (const acc of map.values()) {
       const snapshot = acc.serverBalanceSnapshot;
       if (!snapshot || snapshot.schema !== 1 || snapshot.viewer !== snapshotViewer) continue;
