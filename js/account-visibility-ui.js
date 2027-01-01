@@ -146,15 +146,26 @@ export function installAccountVisibility() {
     const isAccountsView = root.querySelector("[data-open-account]") || /Total conturi/.test(root.textContent || "");
     const existing = root.querySelector("[data-hidden-accounts]");
     if (!isAccountsView) { if (existing) existing.remove(); return; }
-    if (existing) { paint(existing); return; }
+    // Deja montat: nu rescriem aici, ca observatorul să nu se auto-declanșeze la nesfârșit.
+    if (existing) return;
     const host = document.createElement("div");
     host.setAttribute("data-hidden-accounts", "1");
     root.append(host);
     paint(host);
   };
 
-  new MutationObserver(mount).observe(root, { childList: true, subtree: true });
-  store.subscribe(() => setTimeout(mount, 0));
+  let scheduled = false;
+  const scheduleMount = () => {
+    if (scheduled) return;
+    scheduled = true;
+    setTimeout(() => { scheduled = false; mount(); }, 30);
+  };
+
+  new MutationObserver(scheduleMount).observe(root, { childList: true });
+  store.subscribe(() => {
+    const host = root.querySelector("[data-hidden-accounts]");
+    if (host) paint(host); else scheduleMount();
+  });
   mount();
 }
 
