@@ -1,9 +1,13 @@
 #!/bin/sh
-# Rulează testele de potrivire: node tests/run.sh
+# Rulează testele: node tests/run.sh
 set -e
 cd "$(dirname "$0")"
 cp ../js/recurrence-match.js ./recurrence-match.mjs
 cp ../js/transaction-order.js ./transaction-order.mjs
+cp ../js/defaults.js ./defaults.mjs
+sed 's#from "./defaults.js"#from "./defaults.mjs"#' ../js/ledger.js > ./ledger.mjs
 node recurrence-match.test.mjs
 node transaction-order.test.mjs
-rm -f ./recurrence-match.mjs ./transaction-order.mjs
+node balance.test.mjs
+node rate-guard.test.mjs
+rm -f ./recurrence-match.mjs ./transaction-order.mjs ./ledger.mjs ./defaults.mjs
