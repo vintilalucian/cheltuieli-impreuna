@@ -96,10 +96,41 @@ export function checkBaseAmountConsistency(amount, rate, baseAmount) {
 }
 
 /**
+ * Verifică dacă `rate` e plauzibil față de tabelul de valute (fila Valute).
+ * Un curs scris invers (ex. 5,323 în loc de 0,1879 pentru RON față de EUR) trebuie refuzat la scriere,
+ * pentru că înmulțirea Sumă × Curs ar arunca soldul contului cu mii de euro.
+ * Se aplică doar când primim tabelul de valute; altfel verificarea e sarită (compatibil cu apelurile vechi).
+ */
+export function checkRateAgainstTable(currency, rate, currencies, baseCurrency) {
+  const skip = { checked: false, inverted: false, implausible: false, expected: null, baseCurrency: null };
+  const cur = String(currency || "").trim().toUpperCase();
+  const base = String(baseCurrency || "").trim().toUpperCase();
+  const r = Number(rate);
+  if (!cur || !base || !Array.isArray(currencies) || !currencies.length) return skip;
+  if (!Number.isFinite(r) || r <= 0) return skip;
+  let expected = null;
+  if (cur === base) {
+    expected = 1;
+  } else {
+    const row = currencies.find((c) => String((c && c.code) || "").trim().toUpperCase() === cur);
+    const tableRate = row ? Number(row.rate) : NaN;
+    if (!Number.isFinite(tableRate) || tableRate <= 0) return skip;
+    expected = tableRate;
+  }
+  // Marja de siguranță: cursul real poate varia, dar nu de trei ori față de tabel.
+  const TOLERANCE = 3;
+  const inBand = (v) => Number.isFinite(v) && v > 0 && v >= expected / TOLERANCE && v <= expected * TOLERANCE;
+  if (inBand(r)) return { checked: true, inverted: false, implausible: false, expected, baseCurrency: base };
+  // Scris invers: 1/rate cade în banda tabelului (ex. 1 / 5,323 = 0,1879 ≈ 0,2 pentru RON).
+  if (inBand(1 / r)) return { checked: true, inverted: true, implausible: false, expected, baseCurrency: base };
+  return { checked: true, inverted: false, implausible: true, expected, baseCurrency: base };
+}
+
+/**
  * Validează o înregistrare conform contractului v4 fără a inventa valori tăcute
  * (fără abs(), fără data de azi, fără ghicire de tip necunoscut, fără ID gol).
  */
-export function validateTransaction(rawTx) {
+export function validateTransaction(rawTx, options = {}) {
   const errors = [];
   const warnings = [];
 
@@ -132,6 +163,14 @@ export function validateTransaction(rawTx) {
 
   if (!tx.currency || !String(tx.currency).trim()) {
     errors.push("MISSING_CURRENCY: Valuta lipsește.");
+  }
+
+  // Cursul față de tabelul de valute: refuzăm scrierea unui curs inversat sau implauzibil.
+  const rateCheck = checkRateAgainstTable(tx.currency, tx.rate, options.currencies, options.baseCurrency);
+  if (rateCheck.inverted) {
+    errors.push(`INVALID_RATE: Cursul ${tx.rate} pare scris invers pentru ${tx.currency}: tabelul Valute dă ${rateCheck.expected} ${rateCheck.baseCurrency} pentru 1 ${tx.currency}, deci scrie ${rateCheck.expected}.`);
+  } else if (rateCheck.implausible) {
+    errors.push(`INVALID_RATE: Cursul ${tx.rate} nu e plauzibil pentru ${tx.currency}: tabelul Valute dă ${rateCheck.expected} ${rateCheck.baseCurrency} pentru 1 ${tx.currency}.`);
   }
 
   if (tx.type === "transfer") {
@@ -338,7 +377,10 @@ export function computeAccountBalances(accounts, transactions, currencies = [], 
 
   function inAccCurrency(r, acc, amount) {
     if (r.currency === acc.currency) return amount;
-    const base = amount * (r.rate || 1);
+    // „Sumă (bază)" este echivalentul stocat în moneda de bază: când există, el e sursa de adevăr,
+    // ca un curs greșit (de exemplu inversat) să nu poată mișca soldul. Fără el, Sumă × Curs.
+    const rawBase = r.baseAmount === "" || r.baseAmount === null || r.baseAmount === undefined ? null : Number(r.baseAmount);
+    const base = Number.isFinite(rawBase) && rawBase !== 0 ? rawBase : amount * (r.rate || 1);
     return base / (rates[acc.currency] || 1);
   }
 
