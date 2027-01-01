@@ -387,6 +387,8 @@ export function computeAccountBalances(accounts, transactions, currencies = [], 
 
   function apply(acc, r, delta) {
     if (!acc) return;
+    // O aliniere de sold încă netrimisă nu mișcă soldul: contul păstrează soldul vechi până confirmă serverul.
+    if (r.pendingSync && r.type === "ajustare") return;
     if (acc.initialDate && r.date && r.date < acc.initialDate) return;
     acc.balance += delta;
     acc.count += 1;

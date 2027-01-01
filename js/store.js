@@ -541,7 +541,7 @@ export class Store {
     if (this.isConnected()) {
       const { webAppUrl, pin } = this.state.connection;
       for (const ack of added) await api.acknowledgeAudit(webAppUrl, pin, ack);
-      await this.sync();
+      this.sync().catch(() => {});
     }
     return added;
   }
@@ -652,43 +652,40 @@ export class Store {
   }
 
   /** Salvează UN cont (upsert pe rând, server-side). Nu rescrie tabul Conturi și nu poate pierde conturi adăugate în altă parte. */
-  async saveAccount(entry, expectedVersion = this.state.tableVersions.accounts) {
+  async saveAccount(entry, expectedVersion = this.state.tableVersions.accounts, { background = false } = {}) {
     const i = this.state.accounts.findIndex((a) => a.id === entry.id);
     this.state.accounts = i >= 0
       ? this.state.accounts.map((a) => (a.id === entry.id ? entry : a))
       : [...this.state.accounts, entry];
     this.emit();
     if (this.isConnected()) {
-      await this.enqueueTableAndFlush({ type: "saveAccount", account: entry, expectedVersion });
+      const op = { type: "saveAccount", account: entry, expectedVersion };
+      if (background) this.enqueueTableBackground(op);
+      else await this.enqueueTableAndFlush(op);
     }
   }
 
-  async saveCategories(categories, { categoryDraftId, expectedVersion = this.state.tableVersions.categories } = {}) {
+  async saveCategories(categories, { categoryDraftId, expectedVersion = this.state.tableVersions.categories, background = false } = {}) {
     this.state.categories = categories;
     this.emit();
     if (this.isConnected()) {
-      await this.enqueueTableAndFlush({
-        type: "saveCategories",
-        categories,
-        categoryDraftId,
-        expectedVersion
-      });
+      const op = { type: "saveCategories", categories, categoryDraftId, expectedVersion };
+      if (background) this.enqueueTableBackground(op);
+      else await this.enqueueTableAndFlush(op);
     }
   }
 
-  async saveCurrencies(currencies, expectedVersion = this.state.tableVersions.currencies) {
+  async saveCurrencies(currencies, expectedVersion = this.state.tableVersions.currencies, { background = false } = {}) {
     this.state.currencies = currencies;
     this.emit();
     if (this.isConnected()) {
-      await this.enqueueTableAndFlush({
-        type: "saveCurrencies",
-        currencies,
-        expectedVersion
-      });
+      const op = { type: "saveCurrencies", currencies, expectedVersion };
+      if (background) this.enqueueTableBackground(op);
+      else await this.enqueueTableAndFlush(op);
     }
   }
 
-  async saveMerchant(merchant, expectedVersion = this.state.tableVersions.merchants) {
+  async saveMerchant(merchant, expectedVersion = this.state.tableVersions.merchants, { background = false } = {}) {
     const name = String(merchant?.name || "").trim();
     if (!name) throw new Error("Comerciantul are nevoie de un nume.");
     const oldName = merchant.oldName || name;
@@ -699,17 +696,21 @@ export class Store {
     this.state.merchants = [...rest, { name, category }].sort((a, b) => a.name.localeCompare(b.name, "ro"));
     this.emit();
     if (this.isConnected()) {
-      await this.enqueueTableAndFlush({ type: "saveMerchant", merchant: { name, oldName, category }, expectedVersion });
+      const op = { type: "saveMerchant", merchant: { name, oldName, category }, expectedVersion };
+      if (background) this.enqueueTableBackground(op);
+      else await this.enqueueTableAndFlush(op);
     }
   }
 
-  async deleteMerchant(name, expectedVersion = this.state.tableVersions.merchants) {
+  async deleteMerchant(name, expectedVersion = this.state.tableVersions.merchants, { background = false } = {}) {
     this.state.merchants = (this.state.merchants || []).filter(
       (m) => m.name.toLowerCase() !== String(name || "").toLowerCase()
     );
     this.emit();
     if (this.isConnected()) {
-      await this.enqueueTableAndFlush({ type: "deleteMerchant", name, expectedVersion });
+      const op = { type: "deleteMerchant", name, expectedVersion };
+      if (background) this.enqueueTableBackground(op);
+      else await this.enqueueTableAndFlush(op);
     }
   }
 
@@ -731,6 +732,14 @@ export class Store {
         expectedVersion
       });
     }
+  }
+
+  /** Trimite operația în fundal: formularul se poate închide imediat, eroarea ajunge în coada eșuată. */
+  enqueueTableBackground(op) {
+    this.state.pendingQueue.push(op);
+    this.persist();
+    this.emit();
+    this.flushQueue().catch(() => {});
   }
 
   async enqueueTableAndFlush(op) {
