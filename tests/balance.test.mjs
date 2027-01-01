@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { computeAccountBalances, computeLedgerSummary } from "./ledger.mjs";
+import { computeAccountBalances, computeLedgerSummary, validateTransaction } from "./ledger.mjs";
 
 // Cont fictiv în EUR, ca în foaia reală („Luci Revolut"): sold inițial 0, fără dată de pornire.
 const accounts = [
@@ -81,4 +81,25 @@ const day = [
 ];
 assert.equal(bal(day), -113.92);
 
-console.log("balance.test.mjs: 12 verificări OK");
+
+// 9. Un cont fără „Sold inițial" pornește de la 0: soldul e o cifră reală, nu „necunoscut".
+const zeroAcc = [{ id: "acc-zero", name: "Cont nou", type: "cont bancar", currency: "EUR", initialBalance: "", initialDate: "", owner: "comun" }];
+const z = computeAccountBalances(zeroAcc, [row({ id: "z1", account: "acc-zero", amount: 12.5, currency: "EUR", rate: 1, baseAmount: 12.5 })], currencies, "EUR", null)[0];
+assert.equal(z.balance, -12.5);
+assert.equal(z.balanceKnown, true, "fără sold inițial, soldul se calculează din 0 și e cunoscut");
+
+// 10. Transfer fără cont destinație: piciorul sursă contează, rândul rămâne invalid pentru audit.
+const noDest = { id: "nd1", date: "2026-06-03", type: "transfer", amount: 2000, currency: "EUR", rate: 1, baseAmount: 2000, category: "", description: "Returnare împrumut", merchant: "", method: "Transfer bancar", account: "acc-eur", toAccount: "", toAmount: null, source: "", created: "2026-06-03T00:00:00.000Z" };
+assert.equal(validateTransaction(noDest).valid, false, "rândul rămâne invalid, ca să apară în audit");
+assert.equal(bal([noDest]), -2000, "sursa trebuie să scadă, nu să fie sărită");
+assert.equal(bal([{ ...noDest, id: "nd2", amount: -5 }]), 0, "un transfer cu sumă invalidă rămâne ignorat");
+
+// 11. O aliniere cu amprentă stricată nu mai ascunde soldul: se arată calculat, cu o notă.
+const accRec = { id: "acc-rec", name: "Cont aliniat", type: "cont bancar", currency: "EUR", initialBalance: 0, initialDate: "", owner: "comun" };
+const recRow = { id: "rec1", date: "2026-11-22", type: "ajustare", amount: 100, currency: "EUR", rate: 1, baseAmount: 100, category: "actualizare-sold", description: "", merchant: "", method: "", account: "acc-rec", toAccount: "", toAmount: null, source: 'tb-reconcile-v1:{"account":"acc-rec","currency":"EUR","target":100,"before":0,"at":"2026-11-22T14:37:03.972Z","fingerprint":"00000000"}', created: "2026-11-22T14:37:03.972Z" };
+const recRes = computeAccountBalances([accRec], [recRow], currencies, "EUR", null)[0];
+assert.equal(recRes.balance, 100);
+assert.equal(recRes.balanceKnown, true, "amprenta stricată nu mai declară soldul necunoscut");
+assert.match(String(recRes.reconciliationWarning || ""), /aliniere/);
+
+console.log("balance.test.mjs: 24 verificări OK");
