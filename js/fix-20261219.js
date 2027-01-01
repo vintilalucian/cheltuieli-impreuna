@@ -126,46 +126,27 @@ function installAccountDelete() {
     const same = accounts.filter((a) => a.name === name);
     return same.length === 1 ? same[0] : null;
   };
-  const removeAccount = async (acc, btn, status) => {
-    const used = (store.state.expenses || []).filter(
-      (x) => x.account === acc.id || x.toAccount === acc.id,
-    ).length;
-    if (used) {
-      status.textContent =
-        "Contul are " +
-        used +
-        " tranzacții înregistrate. Ștergerea ar rupe soldul și istoricul. Pune „Stare: Arhivat” și îl scoți din liste fără să pierzi nimic.";
-      return;
-    }
+  const hideAccount = async (acc, btn, status) => {
     if (
       !confirm(
-        "Ștergi definitiv contul „" +
+        "Ascunzi contul \u201e" +
           acc.name +
-          "”? Nu are nicio tranzacție înregistrată, deci soldurile nu se schimbă.",
+          "\u201d? Dispare din liste, din selectoare \u0219i din totaluri, dar istoricul r\u0103m\u00e2ne \u00een foaie \u0219i continu\u0103 s\u0103 conteze pentru cel\u0103lalt cap\u0103t al transferurilor. \u00cel po\u021bi readuce oric\u00e2nd din \u201eArat\u0103 conturile ascunse\u201d.",
       )
     )
       return;
     btn.disabled = true;
-    status.textContent = "Se șterge contul…";
+    status.textContent = "Se ascunde contul\u2026";
     try {
-      const { webAppUrl, pin } = store.state.connection;
       const versions = store.state.tableVersions || {};
-      const res = await pushDeleteAccount(webAppUrl, pin, acc.id, versions.accounts);
-      store.state.accounts = Array.isArray(res && res.accounts)
-        ? res.accounts
-        : (store.state.accounts || []).filter((a) => a.id !== acc.id);
-      if (res && res.version) versions.accounts = res.version;
-      store.state.tableVersions = versions;
-      store.emit();
+      await store.saveAccount({ ...acc, archived: false, status: "ascuns", hidden: true }, versions.accounts);
       const close = document.querySelector("#modal-main [data-close-modal]");
       if (close) close.click();
-      toast("Cont șters: " + acc.name + ". Soldurile au rămas aceleași.");
+      toast("Cont ascuns: " + acc.name + ". Istoricul r\u0103m\u00e2ne \u00een foaie.");
     } catch (err) {
       btn.disabled = false;
       status.textContent =
-        "Ștergerea nu a reușit: " +
-        ((err && err.message) || err) +
-        ". Contul a rămas neschimbat.";
+        "Ascunderea nu a reu\u0219it: " + ((err && err.message) || err) + ". Contul a r\u0103mas neschimbat.";
     }
   };
   const apply = () => {
@@ -179,11 +160,11 @@ function installAccountDelete() {
     btn.type = "button";
     btn.className = "btn btn-danger";
     btn.dataset.accDel = "1";
-    btn.textContent = "🗑️ Șterge contul";
+    btn.textContent = "🙈 Ascunde contul";
     const status = document.createElement("p");
     status.className = "card-sub";
     status.setAttribute("role", "status");
-    btn.addEventListener("click", () => removeAccount(acc, btn, status));
+    btn.addEventListener("click", () => hideAccount(acc, btn, status));
     row.style.justifyContent = "space-between";
     row.insertBefore(btn, row.firstChild);
     form.appendChild(status);
