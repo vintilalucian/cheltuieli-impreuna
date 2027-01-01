@@ -28,7 +28,8 @@ export function computeMonthlyAnalytics(store, year, month, scope = "all", perio
     allVisible,
     store.state.currencies || [],
     baseCur,
-    store.getActiveEmail()
+    store.getActiveEmail(),
+    { preferLocalBalance: !store.hasHiddenPartnerRows() }
   );
 
   // Perioada de comparație: luna precedentă, sau intervalul de aceeași lungime dinaintea perioadei alese.
