@@ -368,8 +368,9 @@ export function computeAccountBalances(accounts, transactions, currencies = [], 
       initialBalance: Number(acc.initialBalance) || 0,
       initialDate: String(acc.initialDate || "").slice(0, 10),
       balance: Number(acc.initialBalance) || 0,
-      // Sold inițial necunoscut: 0 fără dată de start nu este un sold cunoscut, doar punctul de plecare al mișcărilor.
-      balanceKnown: (Number(acc.initialBalance) || 0) !== 0 || Boolean(String(acc.initialDate || "").slice(0, 10)),
+      // Un cont fără „Sold inițial" pornește de la 0: suma mișcărilor ESTE soldul lui, nu un sold necunoscut.
+      // (Lucian, 1 ian 2027: „dacă foaia nu are nimic scris la sold inițial, înseamnă 0".)
+      balanceKnown: true,
       count: 0,
       txCount: 0
     });
@@ -394,8 +395,13 @@ export function computeAccountBalances(accounts, transactions, currencies = [], 
 
   (transactions || []).forEach((rawTx) => {
     const v = validateTransaction(rawTx);
-    if (!v.valid) return;
     const r = normalizeTx(rawTx);
+    if (!r) return;
+    // Un transfer fără cont destinație nu poate fi dus până la capăt, dar banii au ieșit din contul sursă:
+    // piciorul sursă se aplică, iar rândul rămâne semnalat în audit ca având nevoie de cont destinație.
+    const sourceOnlyTransfer = r.type === "transfer" && !r.toAccount && v.errors.length > 0 &&
+      v.errors.every((e) => e.startsWith("INVALID_ACCOUNT"));
+    if (!v.valid && !sourceOnlyTransfer) return;
     r.currency = String(r.currency || baseCode).toUpperCase();
     const amt = Number(r.amount);
     const a = r.account ? map.get(r.account) : null;
@@ -449,13 +455,12 @@ export function computeAccountBalances(accounts, transactions, currencies = [], 
         const later = (transactions || []).map(normalizeTx).filter(t => t.id !== r.id && t.created && t.created > m.at && t.toAccount === acc.id && t.currency !== acc.currency && !(Number(t.toAmount)>0));
         const unknownLater = later.filter(t => /^tb-/.test(String(t.source || "")) && (t.type === "transfer" || t.type === "investitie"));
         if (unknownLater.length) {
-          acc.balanceKnown = false;
-          acc.reconciliationWarning = `${unknownLater.length} intrări ulterioare fără sumă destinație; soldul actual trebuie reverificat.`;
+          acc.reconciliationWarning = `${unknownLater.length} intrări ulterioare fără sumă destinație; soldul e calculat din mișcări.`;
         }
         acc.balanceEstimated = later.some(t => !/^tb-/.test(String(t.source || "")) && (t.type === "transfer" || t.type === "investitie"));
       } else {
-        acc.reconciliationWarning = "Istoricul folosit la reconciliere s-a schimbat; soldul trebuie reverificat.";
-        acc.balanceKnown = false;
+        // Amprenta nu mai corespunde: soldul nu se ascunde, se arată calculat din mișcări, cu o notă discretă.
+        acc.reconciliationWarning = "Istoricul folosit la aliniere s-a schimbat; soldul e calculat din mișcări.";
       }
     }
   }
@@ -473,15 +478,14 @@ export function computeAccountBalances(accounts, transactions, currencies = [], 
       });
       const currentFingerprint = reconciliationFingerprint(acc, relevant);
       if (snapshot.visibleFingerprint !== currentFingerprint) {
-        if (Number.isFinite(snapshot.balance)) acc.balance = snapshot.balance;
-        acc.balanceKnown = false;
-        acc.reconciliationWarning = 'Operații locale sau istoric schimbat. Soldul complet se confirmă după sincronizare.';
+        // Instantaneul de pe server nu mai descrie rândurile vizibile: nu îl folosim, păstrăm soldul calculat local.
+        acc.reconciliationWarning = 'Sincronizarea nu corespunde cu istoricul local; soldul e calculat din mișcări.';
         acc.serverBalancePending = true;
         continue;
       }
       if (!Number.isFinite(snapshot.balance) || !Number.isFinite(snapshot.baseBalance)) continue;
       acc.balance = snapshot.balance;
-      acc.balanceKnown = snapshot.balanceKnown === true;
+      acc.balanceKnown = true;
       acc.balanceEstimated = snapshot.balanceEstimated === true;
       acc.reconciliationWarning = snapshot.reconciliationWarning || '';
       acc.reconciledAt = snapshot.reconciledAt || '';
