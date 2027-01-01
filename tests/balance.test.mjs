@@ -102,4 +102,18 @@ assert.equal(recRes.balance, 100);
 assert.equal(recRes.balanceKnown, true, "amprenta stricată nu mai declară soldul necunoscut");
 assert.match(String(recRes.reconciliationWarning || ""), /aliniere/);
 
-console.log("balance.test.mjs: 24 verificări OK");
+
+// 12. Soldul de pe server (instantaneul backendului) se folosește doar când vederea ascunde rânduri.
+const snapAcc = { id: "acc-snap", name: "Cont cu instantaneu", type: "cont bancar", currency: "EUR", initialBalance: 0, initialDate: "", owner: "comun",
+  serverBalanceSnapshot: { schema: 1, viewer: "vintila.lucian.ionut@gmail.com", balance: 999, baseBalance: 999, balanceKnown: false, visibleFingerprint: "deadbeef" } };
+const snapRow = row({ id: "s1", account: "acc-snap", amount: 10, currency: "EUR", rate: 1, baseAmount: 10 });
+const viewer = "vintila.lucian.ionut@gmail.com";
+const withSnap = computeAccountBalances([snapAcc], [snapRow], currencies, "EUR", viewer)[0];
+assert.equal(withSnap.serverBalancePending, true, "implicit, instantaneul e luat în seamă");
+assert.match(String(withSnap.reconciliationWarning || ""), /Sincronizarea/);
+const localFirst = computeAccountBalances([snapAcc], [snapRow], currencies, "EUR", viewer, { preferLocalBalance: true })[0];
+assert.equal(localFirst.balance, -10, "cu preferLocalBalance, soldul calculat local câștigă");
+assert.equal(localFirst.serverBalancePending, undefined);
+assert.equal(String(localFirst.reconciliationWarning || ""), "");
+
+console.log("balance.test.mjs: 29 verificări OK");
