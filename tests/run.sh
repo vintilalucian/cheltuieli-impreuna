@@ -2,6 +2,7 @@
 # Rulează testele: node tests/run.sh
 set -e
 cd "$(dirname "$0")"
+node check-assets.mjs
 cp ../js/recurrence-match.js ./recurrence-match.mjs
 cp ../js/transaction-order.js ./transaction-order.mjs
 cp ../js/duplicate-guard.js ./duplicate-guard.mjs
